@@ -531,9 +531,12 @@ struct PICA_client_callbacks
 
 	void (*direct_c2c_established_cb)(const unsigned char *peer_id, const char *ciphersuitename);
 
-	void (*incoming_call_cb)(const unsigned char *peer_id);
+	/* width and height - the recommended resolution from the peer's 0x70 or
+	 * 0x71: the largest video it wants to receive. 0 leaves that dimension
+	 * unlimited. */
+	void (*incoming_call_cb)(const unsigned char *peer_id, uint16_t width, uint16_t height);
 
-	void (*call_picked_up_cb)(const unsigned char *peer_id);
+	void (*call_picked_up_cb)(const unsigned char *peer_id, uint16_t width, uint16_t height);
 
 	void (*call_rejected_cb)(const unsigned char *peer_id);
 
@@ -698,8 +701,11 @@ int PICA_pause_file(struct PICA_c2c *chan, int sending);
 int PICA_resume_file(struct PICA_c2c *chan, int sending);
 int PICA_cancel_file(struct PICA_c2c *chan, int sending);
 
-int PICA_start_call(struct PICA_c2c *chn);
-int PICA_pickup_call(struct PICA_c2c *chn);
+/* width and height - the recommended resolution sent to the peer in 0x70 or
+ * 0x71: the largest video this side wants to receive, 0 for no limit in that
+ * dimension. */
+int PICA_start_call(struct PICA_c2c *chn, uint16_t width, uint16_t height);
+int PICA_pickup_call(struct PICA_c2c *chn, uint16_t width, uint16_t height);
 int PICA_reject_call(struct PICA_c2c *chn);
 int PICA_hangup_call(struct PICA_c2c *chn);
 int PICA_set_call_audio_params(struct PICA_c2c *chn, const char *codec_name, uint16_t sample_rate);

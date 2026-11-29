@@ -2550,7 +2550,12 @@ static unsigned int procmsg_CALLREQ(unsigned char* buf, unsigned int nb, void *p
 	PICA_media_call_prepare(chan, 0, buf + 4, nb - 4);
 
 	chan->call_state = PICA_CALL_STATE_INCOMINGCALL;
-	callbacks.incoming_call_cb(chan->peer_id);
+
+	if (chan->media_call)
+		callbacks.incoming_call_cb(chan->peer_id, chan->media_call->peer_recommended_width,
+		                           chan->media_call->peer_recommended_height);
+	else
+		callbacks.incoming_call_cb(chan->peer_id, 0, 0);
 
 	return 1;
 }
@@ -2569,7 +2574,12 @@ static unsigned int procmsg_CALLANS(unsigned char* buf, unsigned int nb, void *p
 	PICA_media_call_read_info(chan, buf + 4, nb - 4);
 
 	chan->call_state = PICA_CALL_STATE_ACTIVE;
-	callbacks.call_picked_up_cb(chan->peer_id);
+
+	if (chan->media_call)
+		callbacks.call_picked_up_cb(chan->peer_id, chan->media_call->peer_recommended_width,
+		                            chan->media_call->peer_recommended_height);
+	else
+		callbacks.call_picked_up_cb(chan->peer_id, 0, 0);
 
 	PICA_media_start(chan);
 
@@ -4585,7 +4595,7 @@ int PICA_send_file_fragment(struct PICA_c2c *chn)
 	return PICA_OK;
 }
 
-int PICA_start_call(struct PICA_c2c *chn)
+int PICA_start_call(struct PICA_c2c *chn, uint16_t width, uint16_t height)
 {
 	int ret;
 
@@ -4596,6 +4606,9 @@ int PICA_start_call(struct PICA_c2c *chn)
 
 	if (ret != PICA_OK)
 		return ret;
+
+	chn->media_call->recommended_width = width;
+	chn->media_call->recommended_height = height;
 
 	chn->call_state = PICA_CALL_STATE_CALLING;
 
@@ -4619,7 +4632,7 @@ int PICA_start_call(struct PICA_c2c *chn)
 	return ret;
 }
 
-int PICA_pickup_call(struct PICA_c2c *chn)
+int PICA_pickup_call(struct PICA_c2c *chn, uint16_t width, uint16_t height)
 {
 	int ret;
 
@@ -4632,7 +4645,11 @@ int PICA_pickup_call(struct PICA_c2c *chn)
 	 * meanwhile.
 	 */
 	if (chn->media_call)
+	{
+		chn->media_call->recommended_width = width;
+		chn->media_call->recommended_height = height;
 		chn->media_call->pending_deadline = PICA_media_now() + PICA_MEDIA_LEARN_TIMEOUT;
+	}
 
 	if (!PICA_media_call_ready(chn))
 	{

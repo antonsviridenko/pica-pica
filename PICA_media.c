@@ -465,6 +465,11 @@ unsigned int PICA_media_call_write_info(struct PICA_c2c *c2c, unsigned char *buf
 	memcpy(p, mc->token, PICA_PROTO_CALL_TOKENSIZE);
 	p += PICA_PROTO_CALL_TOKENSIZE;
 
+	*p++ = mc->recommended_width & 0xFF;
+	*p++ = (mc->recommended_width >> 8) & 0xFF;
+	*p++ = mc->recommended_height & 0xFF;
+	*p++ = (mc->recommended_height >> 8) & 0xFF;
+
 	if (mc->sck < 0)
 		return (unsigned int)(p - buf);
 
@@ -505,12 +510,18 @@ int PICA_media_call_read_info(struct PICA_c2c *c2c, const unsigned char *buf, un
 
 	mc->peer_info_received = 1;
 	mc->peer_addrs_count = 0;
+	mc->peer_recommended_width = 0;
+	mc->peer_recommended_height = 0;
 
-	if (len < PICA_PROTO_CALL_TOKENSIZE)
+	if (len < PICA_PROTO_CALL_TOKENSIZE + PICA_PROTO_CALL_RESOLUTIONSIZE)
 		return 0;
 
 	memcpy(mc->peer_token, buf, PICA_PROTO_CALL_TOKENSIZE);
 	pos = PICA_PROTO_CALL_TOKENSIZE;
+
+	mc->peer_recommended_width = buf[pos] | (buf[pos + 1] << 8);
+	mc->peer_recommended_height = buf[pos + 2] | (buf[pos + 3] << 8);
+	pos += PICA_PROTO_CALL_RESOLUTIONSIZE;
 
 	ifcount = PICA_get_private_ifaddrs_ipv4(ifaddrs, ifmasks, PICA_IFADDRS_MAX);
 

@@ -185,6 +185,14 @@ public:
 	                                  int acceleration,
 	                                  QByteArray caller_id, QByteArray callee_id);
 
+	// The largest picture the peer wants to receive - the recommended
+	// resolution of its 0x70/0x71 message - with 0 leaving a dimension
+	// unlimited. When the size given to configureCapture() exceeds it,
+	// Capture() steps down through the camera's smaller sizes to the largest
+	// one that fits, and with none fitting takes the smallest of them, see
+	// captureSizeWithin(). Queued after configureCapture(), which clears it.
+	Q_INVOKABLE void limitCaptureSize(int width, int height);
+
 	// Allows Capture()/Play() to run for the call this pair of ids names,
 	// until Close() - the same arrangement as AudioDevice::openSession(). To
 	// be called directly, before the calls that configure and start the
@@ -353,6 +361,9 @@ private:
 	QString m_codec;
 	int m_width;
 	int m_height;
+	// see limitCaptureSize()
+	int m_maxWidth;
+	int m_maxHeight;
 	int m_frameRate;
 	int m_bitrate;
 	bool m_preferCompressed;

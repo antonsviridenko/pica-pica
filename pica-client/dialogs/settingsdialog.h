@@ -148,6 +148,15 @@ private:
 	QSpinBox *callVideoBitrate;
 	QSpinBox *callAudioBitrate;
 
+	// "Maximum incoming video resolution": the recommended resolution a call
+	// sends to the peer in 0x70/0x71, see IncomingVideoLimit. The combo box
+	// carries the size as item data, 0x0 for "No limit".
+	QRadioButton *rbIncomingVideoScreen;
+	// see CallSettings::incomingVideoLandscape
+	QCheckBox *cbIncomingVideoLandscape;
+	QRadioButton *rbIncomingVideoCustom;
+	QComboBox *incomingVideoLimit;
+
 	// The audio bitrate the user chose, which is not always what
 	// callAudioBitrate shows: selecting a fixed rate codec puts that codec's
 	// rate in the box and disables it, and the chosen value has to survive

@@ -17,6 +17,10 @@
 #include "callsettings.h"
 #include "settings.h"
 #include "globals.h"
+#include <QGuiApplication>
+#include <QScreen>
+#include <QWidget>
+#include <QWindow>
 
 const CallCodecInfo kCallVideoCodecs[] =
 {
@@ -35,6 +39,15 @@ const CallCodecInfo kCallAudioCodecs[] =
 };
 
 const int kCallAudioCodecCount = sizeof(kCallAudioCodecs) / sizeof(kCallAudioCodecs[0]);
+
+const QSize kIncomingVideoLimitSizes[] =
+{
+	QSize(3840, 2160), QSize(2560, 1440), QSize(1920, 1080), QSize(1600, 900),
+	QSize(1280, 720), QSize(960, 540), QSize(800, 600), QSize(640, 480),
+	QSize(640, 360), QSize(320, 240)
+};
+
+const int kIncomingVideoLimitSizeCount = sizeof(kIncomingVideoLimitSizes) / sizeof(kIncomingVideoLimitSizes[0]);
 
 bool callAudioCodecAccepted(const QString &codec)
 {
@@ -109,6 +122,43 @@ int callAudioFixedBitrateKbps(const QString &codec)
 	return kDefaultAudioBitrateKbps;
 }
 
+QSize callScreenResolution(const QWidget *widget)
+{
+	QScreen *screen = nullptr;
+
+	// Only a window that has been shown has a QWindow of its own; a dialog
+	// that is still being built goes by the window it belongs to.
+	for (const QWidget *w = widget; w && !screen; w = w->parentWidget())
+		if (w->windowHandle())
+			screen = w->windowHandle()->screen();
+
+	if (!screen)
+		screen = QGuiApplication::primaryScreen();
+
+	if (!screen)
+		return QSize();
+
+	return screen->size() * screen->devicePixelRatio();
+}
+
+QSize callRecommendedResolution(const CallSettings &cs, const QWidget *window)
+{
+	if (cs.incomingVideoLimit == IncomingVideoLimitCustom)
+		return cs.incomingVideoLimitSize;
+
+	const QSize screen = callScreenResolution(window);
+
+	if (!screen.isValid())
+		return QSize(0, 0);
+
+	// The peer compares width with width, so a portrait screen would hold a
+	// landscape camera down to the screen's width.
+	if (cs.incomingVideoLandscape && screen.height() > screen.width())
+		return screen.transposed();
+
+	return screen;
+}
+
 CallSettings CallSettings::load()
 {
 	Settings st(config_dbname);
@@ -123,6 +173,12 @@ CallSettings CallSettings::load()
 	cs.captureWidth = st.loadValue("video.capture_width", kDefaultCaptureWidth).toInt();
 	cs.captureHeight = st.loadValue("video.capture_height", kDefaultCaptureHeight).toInt();
 	cs.captureFrameRate = st.loadValue("video.capture_framerate", kDefaultCaptureFrameRate).toInt();
+
+	cs.incomingVideoLimit = st.loadValue("call.incoming_video_limit", "screen").toString() == QLatin1String("custom")
+	                        ? IncomingVideoLimitCustom : IncomingVideoLimitScreen;
+	cs.incomingVideoLimitSize = QSize(st.loadValue("call.incoming_video_limit_width", 0).toInt(),
+	                                  st.loadValue("call.incoming_video_limit_height", 0).toInt());
+	cs.incomingVideoLandscape = st.loadValue("call.incoming_video_landscape", 0).toBool();
 
 	// Only the keys this build has checkboxes for: a database carried over
 	// from another platform must not switch on a path that cannot exist here.
@@ -167,6 +223,11 @@ CallSettings CallSettings::load()
 
 	if (cs.captureFrameRate <= 0)
 		cs.captureFrameRate = kDefaultCaptureFrameRate;
+
+	// Half a limit, or one that does not fit the 0x70/0x71 field, is no limit.
+	if (cs.incomingVideoLimitSize.width() <= 0 || cs.incomingVideoLimitSize.height() <= 0 ||
+	    cs.incomingVideoLimitSize.width() > 0xFFFF || cs.incomingVideoLimitSize.height() > 0xFFFF)
+		cs.incomingVideoLimitSize = QSize(0, 0);
 
 	return cs;
 }

@@ -30,6 +30,7 @@
 #include <QVector>
 #include <QPair>
 #include <QSet>
+#include <QSize>
 
 
 class SkyNet : public QObject
@@ -52,8 +53,10 @@ public:
 	void ResumeFile(QByteArray peer_id, bool resume_sending);
 	void CancelFile(QByteArray peer_id, bool cancel_sending);
 
-	void StartCall(QByteArray to);
-	void AcceptCall(QByteArray from);
+	// recommended_resolution is the largest video we want to receive, sent to
+	// the peer in 0x70/0x71; a dimension of 0 is not limited.
+	void StartCall(QByteArray to, QSize recommended_resolution);
+	void AcceptCall(QByteArray from, QSize recommended_resolution);
 	void RejectCall(QByteArray from);
 	void HangupCall(QByteArray with);
 
@@ -93,8 +96,10 @@ signals:
 	void c2cClosed(QByteArray peer_id);
 
 	void CallFailed(QByteArray peer_id, QString reason);
-	void IncomingCall(QByteArray from);
-	void CallAccepted(QByteArray by);
+	// recommended_resolution - the largest video the peer wants to receive,
+	// from its 0x70/0x71; a dimension of 0 is not limited.
+	void IncomingCall(QByteArray from, QSize recommended_resolution);
+	void CallAccepted(QByteArray by, QSize recommended_resolution);
 	void CallRejected(QByteArray by);
 	void CallHungup(QByteArray by);
 
@@ -119,6 +124,7 @@ private:
 	bool self_aware;
 	bool call_waiting_c2c_connect;
 	QByteArray call_waiting_to;
+	QSize call_waiting_resolution;
 	QString status;
 	struct PICA_c2n *active_nodelink;
 	struct PICA_acc *acc;
@@ -205,8 +211,8 @@ private:
 	void emit_ConnectionStatusUpdated(QByteArray peer_id, QString status);
 
 	void emit_CallFailed(QByteArray peer_id, QString reason);
-	void emit_IncomingCall(QByteArray from);
-	void emit_CallAccepted(QByteArray by);
+	void emit_IncomingCall(QByteArray from, QSize recommended_resolution);
+	void emit_CallAccepted(QByteArray by, QSize recommended_resolution);
 	void emit_CallRejected(QByteArray by);
 	void emit_CallHungup(QByteArray by);
 
@@ -260,9 +266,9 @@ private:
 
 	static void direct_c2c_established_cb(const unsigned char *peer_id, const char *ciphersuitename);
 
-	static void incoming_call_cb(const unsigned char *peer_id);
+	static void incoming_call_cb(const unsigned char *peer_id, uint16_t width, uint16_t height);
 
-	static void call_picked_up_cb(const unsigned char *peer_id);
+	static void call_picked_up_cb(const unsigned char *peer_id, uint16_t width, uint16_t height);
 
 	static void call_rejected_cb(const unsigned char *peer_id);
 
@@ -337,8 +343,8 @@ private slots:
 	void do_ResumeFile(QByteArray peer_id, bool resume_sending);
 	void do_CancelFile(QByteArray peer_id, bool cancel_sending);
 
-	void do_StartCall(QByteArray to);
-	void do_AcceptCall(QByteArray from);
+	void do_StartCall(QByteArray to, QSize recommended_resolution);
+	void do_AcceptCall(QByteArray from, QSize recommended_resolution);
 	void do_RejectCall(QByteArray from);
 	void do_HangupCall(QByteArray with);
 

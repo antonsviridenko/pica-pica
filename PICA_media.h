@@ -97,10 +97,12 @@
 
 #define PICA_MEDIA_READBUFSIZE 4096
 
-/* largest tail of 0x70/0x71 after the length field: the token and the
- * addresses, IPv4 ones being the only kind sent
+/* largest tail of 0x70/0x71 after the length field: the token, the
+ * recommended resolution and the addresses, IPv4 ones being the only kind
+ * sent
  */
-#define PICA_MEDIA_CALL_INFO_MAXSIZE (PICA_PROTO_CALL_TOKENSIZE + PICA_PROTO_CALL_MAXADDRS * PICA_PROTO_DIRECTC2C_ADDRLIST_ITEM_IPV4_SIZE)
+#define PICA_MEDIA_CALL_INFO_MAXSIZE (PICA_PROTO_CALL_TOKENSIZE + PICA_PROTO_CALL_RESOLUTIONSIZE \
+                                      + PICA_PROTO_CALL_MAXADDRS * PICA_PROTO_DIRECTC2C_ADDRLIST_ITEM_IPV4_SIZE)
 
 /* transport of the media packets of a call, reported by call_media_transport_cb */
 #define PICA_CALL_TRANSPORT_C2C 0
@@ -150,6 +152,11 @@ struct PICA_media_call
 
 	unsigned char token[PICA_PROTO_CALL_TOKENSIZE];
 
+	/* the largest video this side wants to receive, sent in its 0x70/0x71;
+	 * 0 leaves that dimension unlimited */
+	uint16_t recommended_width;
+	uint16_t recommended_height;
+
 	/* the node is being asked for the address of sck */
 	int learning;
 	uint64_t learn_started;
@@ -165,6 +172,8 @@ struct PICA_media_call
 	/* from the peer's 0x70 or 0x71 */
 	int peer_info_received;
 	unsigned char peer_token[PICA_PROTO_CALL_TOKENSIZE];
+	uint16_t peer_recommended_width;
+	uint16_t peer_recommended_height;
 	struct sockaddr_in peer_addrs[PICA_PROTO_CALL_MAXADDRS];
 	int peer_addrs_count;
 
@@ -252,14 +261,15 @@ void PICA_media_call_learned(struct PICA_c2c *c2c, int status, const unsigned ch
 int PICA_media_call_ready(struct PICA_c2c *c2c);
 
 /**
- * Writes the probe token and the address list of 0x70/0x71 to buf.
+ * Writes the probe token, the recommended resolution and the address list of
+ * 0x70/0x71 to buf.
  * \return number of octets written, at most PICA_MEDIA_CALL_INFO_MAXSIZE
  */
 unsigned int PICA_media_call_write_info(struct PICA_c2c *c2c, unsigned char *buf);
 
 /**
- * Takes the probe token and the address list from the tail of the peer's
- * 0x70/0x71, after the length field.
+ * Takes the probe token, the recommended resolution and the address list from
+ * the tail of the peer's 0x70/0x71, after the length field.
  * \return 0 if it is malformed
  */
 int PICA_media_call_read_info(struct PICA_c2c *c2c, const unsigned char *buf, unsigned int len);

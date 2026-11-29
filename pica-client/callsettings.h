@@ -18,6 +18,9 @@
 #define CALLSETTINGS_H
 
 #include <QString>
+#include <QSize>
+
+class QWidget;
 
 // The parameters an audio/video call is started with: what the settings
 // dialog's "Call Settings" and "Video Devices" tabs write, and what
@@ -82,6 +85,23 @@ enum VideoAcceleration
 	VideoAccelerationDxva2           = 0x10
 };
 
+// Where the largest video we want to receive comes from - the recommended
+// resolution sent to the peer in 0x70/0x71, which the peer steps its camera
+// down to (see VideoDevice::limitCaptureSize()). One per radio button of
+// "Maximum incoming video resolution" on the "Call Settings" tab.
+enum IncomingVideoLimit
+{
+	// The resolution of the screen the call window is on, in physical pixels.
+	IncomingVideoLimitScreen,
+	// CallSettings::incomingVideoLimitSize.
+	IncomingVideoLimitCustom
+};
+
+// The sizes the custom limit can be set to, largest first. The settings
+// dialog lists them after "No limit", which is stored as 0x0.
+extern const QSize kIncomingVideoLimitSizes[];
+extern const int kIncomingVideoLimitSizeCount;
+
 struct CallSettings
 {
 	// FFmpeg codec names, e.g. "h264" and "opus".
@@ -104,6 +124,15 @@ struct CallSettings
 	// it belongs to the window drawing the frames rather than to the decoder.
 	int videoEncodingAcceleration;
 	int videoDecodingAcceleration;
+
+	// The largest video we want to receive. incomingVideoLimitSize only means
+	// something for IncomingVideoLimitCustom, and is 0x0 for no limit.
+	IncomingVideoLimit incomingVideoLimit;
+	QSize incomingVideoLimitSize;
+	// A screen resolution taller than it is wide goes to the peer with its
+	// width and height swapped, for a screen the user can turn round to show
+	// landscape video at full size.
+	bool incomingVideoLandscape;
 
 	// Reads the stored settings, filling in the defaults above for anything
 	// that was never set. Must be called from a thread that may touch the
@@ -137,5 +166,16 @@ int callAudioFixedBitrateKbps(const QString &codec);
 // whole FFmpeg build.
 bool callAudioCodecAccepted(const QString &codec);
 bool callVideoCodecAccepted(const QString &codec);
+
+// The resolution of the screen `widget` is shown on, in physical pixels rather
+// than the device independent ones Qt lays windows out in - with display
+// scaling the two differ, and it is the physical ones a video frame fills.
+// The primary screen for a widget that is not on one yet. Invalid if there
+// is no screen at all.
+QSize callScreenResolution(const QWidget *widget);
+
+// The recommended resolution to send in 0x70/0x71 for a call shown in
+// `window`: the largest video we want to receive, 0x0 for no limit.
+QSize callRecommendedResolution(const CallSettings &cs, const QWidget *window);
 
 #endif // CALLSETTINGS_H

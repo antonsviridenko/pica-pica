@@ -729,6 +729,7 @@ QByteArray VideoFrameAssembler::addFragment(quint16 seq_num, quint32 timestamp, 
 
 VideoDevice::VideoDevice(QObject *parent)
 	: QObject(parent), m_width(kDefaultCaptureWidth), m_height(kDefaultCaptureHeight),
+	  m_maxWidth(0), m_maxHeight(0),
 	  m_frameRate(kDefaultCaptureFrameRate), m_bitrate(kDefaultVideoBitrateKbps * 1000),
 	  m_preferCompressed(false),
 	  m_acceleration(0), m_useVaapiRender(false), m_reconfigure(0),
@@ -790,11 +791,20 @@ void VideoDevice::configureCapture(QString deviceName, int width, int height, in
 	m_deviceName = deviceName;
 	m_width = width;
 	m_height = height;
+	// a limit from the previous call does not carry over to this one
+	m_maxWidth = 0;
+	m_maxHeight = 0;
 	m_frameRate = frameRate > 0 ? frameRate : kDefaultCaptureFrameRate;
 	m_codec = codec;
 	m_bitrate = bitrate > 0 ? bitrate : kDefaultVideoBitrateKbps * 1000;
 	m_preferCompressed = preferCompressed;
 	m_acceleration = acceleration;
+}
+
+void VideoDevice::limitCaptureSize(int width, int height)
+{
+	m_maxWidth = qMax(0, width);
+	m_maxHeight = qMax(0, height);
 }
 
 void VideoDevice::configurePlayback(QString codec, int width, int height,
@@ -960,7 +970,11 @@ static bool formatHasRate(const VideoPixelFormat &format, int frameRate)
 // separate claims and cameras routinely honour the first without the others.
 // Whatever eventually opens is what gets announced to the peer, so relaxing
 // these changes what is sent, not what is claimed.
-static QList<CaptureAttempt> buildCaptureAttempts(const QString &device, int width, int height,
+//
+// formats is what VideoDevice::CaptureFormats() reported for the device.
+static QList<CaptureAttempt> buildCaptureAttempts(const QString &device,
+                                                  const QList<VideoCaptureFormat> &formats,
+                                                  int width, int height,
                                                   int frameRate, bool preferCompressed,
                                                   const QString &configuredCodec)
 {
@@ -988,8 +1002,6 @@ static QList<CaptureAttempt> buildCaptureAttempts(const QString &device, int wid
 
 	atSize.width = 0;
 	atSize.height = 0;
-
-	const QList<VideoCaptureFormat> formats = VideoDevice::CaptureFormats(device);
 
 	for (int i = 0; i < formats.size(); i++)
 	{
@@ -1086,6 +1098,49 @@ static QList<CaptureAttempt> buildCaptureAttempts(const QString &device, int wid
 	                            QStringLiteral("anything the camera will give") };
 
 	return attempts;
+}
+
+// Whether a picture size is within the peer's recommended resolution, 0
+// leaving a dimension unlimited.
+static bool sizeWithinLimit(const QSize &size, const QSize &limit)
+{
+	return (limit.width() <= 0 || size.width() <= limit.width()) &&
+	       (limit.height() <= 0 || size.height() <= limit.height());
+}
+
+// The size to capture at: the configured one if it is within the limit,
+// otherwise the next smaller one the camera offers that is, stepping down by
+// area. A camera that offers nothing within the limit still sends video, at
+// the smallest size it has - or the configured one if it has nothing smaller,
+// a camera with a single size being the usual case. A camera that could not
+// be enumerated keeps the configured size, there being nothing to step to.
+static QSize captureSizeWithin(const QList<VideoCaptureFormat> &formats,
+                               const QSize &configured, const QSize &limit)
+{
+	if (sizeWithinLimit(configured, limit))
+		return configured;
+
+	const qint64 configuredArea = (qint64)configured.width() * configured.height();
+	QSize best;
+	QSize smallest = configured;
+
+	for (int i = 0; i < formats.size(); i++)
+	{
+		const QSize size(formats.at(i).width, formats.at(i).height);
+		const qint64 area = (qint64)size.width() * size.height();
+
+		if (area >= configuredArea)
+			continue;
+
+		if (area < (qint64)smallest.width() * smallest.height())
+			smallest = size;
+
+		if (sizeWithinLimit(size, limit) &&
+		    (!best.isValid() || area > (qint64)best.width() * best.height()))
+			best = size;
+	}
+
+	return best.isValid() ? best : smallest;
 }
 
 // One attempt at opening the camera.
@@ -1214,11 +1269,30 @@ void VideoDevice::Capture()
 		return;
 	}
 
+	const QList<VideoCaptureFormat> formats = VideoDevice::CaptureFormats(m_deviceName);
+
+	// Brought down to what the peer wants to receive before anything is asked
+	// of the camera, so that the size below is the one every attempt is made
+	// at and the one the encoder is opened for.
+	const QSize size = captureSizeWithin(formats, QSize(m_width, m_height),
+	                                     QSize(m_maxWidth, m_maxHeight));
+
+	if (size != QSize(m_width, m_height))
+	{
+		qDebug() << QString("Camera '%1': %2x%3 exceeds the peer's recommended %4x%5, capturing at %6x%7")
+		            .arg(m_deviceName).arg(m_width).arg(m_height)
+		            .arg(m_maxWidth).arg(m_maxHeight)
+		            .arg(size.width()).arg(size.height());
+
+		m_width = size.width();
+		m_height = size.height();
+	}
+
 	// Which formats to try, in which order, and what to do with each - worked
 	// out from what the camera said it can deliver at this size and rate. See
 	// buildCaptureAttempts().
 	const QList<CaptureAttempt> attempts =
-	    buildCaptureAttempts(m_deviceName, m_width, m_height, m_frameRate,
+	    buildCaptureAttempts(m_deviceName, formats, m_width, m_height, m_frameRate,
 	                         m_preferCompressed, m_codec);
 
 	QString passthroughCodec;

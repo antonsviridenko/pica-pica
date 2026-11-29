@@ -32,9 +32,9 @@ AudioVideoCallController::AudioVideoCallController(QObject *parent)
    m_videoSeq(0), m_videoFrameTimestamp(0), m_videoFrameStarted(false),
    m_requestedFrameRate(0)
 {
-	connect(skynet, SIGNAL(IncomingCall(QByteArray)), this, SLOT(call_from(QByteArray)));
+	connect(skynet, SIGNAL(IncomingCall(QByteArray,QSize)), this, SLOT(call_from(QByteArray,QSize)));
 	connect(skynet, SIGNAL(CallFailed(QByteArray,QString)), this, SLOT(call_failed(QByteArray,QString)));
-	connect(skynet, SIGNAL(CallAccepted(QByteArray)), this, SLOT(call_accepted(QByteArray)));
+	connect(skynet, SIGNAL(CallAccepted(QByteArray,QSize)), this, SLOT(call_accepted(QByteArray,QSize)));
 	connect(skynet, SIGNAL(CallRejected(QByteArray)), this, SLOT(call_rejected(QByteArray)));
 	connect(skynet, SIGNAL(CallHungup(QByteArray)), this, SLOT(call_hungup(QByteArray)));
 	connect(skynet, SIGNAL(c2cClosed(QByteArray)), this, SLOT(peer_disconnected(QByteArray)));
@@ -148,6 +148,13 @@ void AudioVideoCallController::playRingTone()
 	ringtoneplayer->stop();
 	QMetaObject::invokeMethod(ringtoneplayer, "setDeviceName", Qt::QueuedConnection, Q_ARG(QString, dev));
 	QMetaObject::invokeMethod(ringtoneplayer, "playClassicRingtone", Qt::QueuedConnection);
+}
+
+QSize AudioVideoCallController::recommendedResolution() const
+{
+	// The window the peer's video will be shown in: its screen is the one
+	// that matters with several of them.
+	return callRecommendedResolution(CallSettings::load(), callwindow);
 }
 
 void AudioVideoCallController::stopTones()
@@ -311,6 +318,11 @@ void AudioVideoCallController::startVideoPipeline()
 	                           Q_ARG(QString, cs.videoCodec), Q_ARG(int, cs.videoBitrateKbps * 1000),
 	                           Q_ARG(int, cs.videoEncodingAcceleration),
 	                           Q_ARG(QByteArray, m_caller_id), Q_ARG(QByteArray, m_callee_id));
+	// The configured size is only where the camera starts from: what the peer
+	// wants to receive caps it.
+	QMetaObject::invokeMethod(cam, "limitCaptureSize", Qt::QueuedConnection,
+	                           Q_ARG(int, m_peerRecommendedResolution.width()),
+	                           Q_ARG(int, m_peerRecommendedResolution.height()));
 	QMetaObject::invokeMethod(cam, "Capture", Qt::QueuedConnection);
 
 	// remotevideo is configured lazily, once the peer's own 0x75 (see
@@ -367,7 +379,7 @@ void AudioVideoCallController::call_failed(QByteArray peer_id, QString reason)
 	playEarpieceTone(&TonePlayer::playUnreachable);
 }
 
-void AudioVideoCallController::call_accepted(QByteArray peer_id)
+void AudioVideoCallController::call_accepted(QByteArray peer_id, QSize recommended_resolution)
 {
 	/* SkyNet lives in its own thread, so this signal is queued: by the time
 	   it is delivered the local side may have already hung up and closed the
@@ -375,6 +387,8 @@ void AudioVideoCallController::call_accepted(QByteArray peer_id)
 	   call it refers to is gone - do not bring the audio pipeline up for it. */
 	if (peer_id != m_peer_id || m_state != CallDialing || !callwindow)
 		return;
+
+	m_peerRecommendedResolution = recommended_resolution;
 
 	stopTones();
 	m_state = CallActive;
@@ -473,7 +487,7 @@ void AudioVideoCallController::start_call(QByteArray peer_id)
 	callwindow->show();
 }
 
-void AudioVideoCallController::call_from(QByteArray peer_id)
+void AudioVideoCallController::call_from(QByteArray peer_id, QSize recommended_resolution)
 {
 	/* One call at a time: busy. The peer hears the busy tone and our own call
 	   is not disturbed. */
@@ -490,6 +504,7 @@ void AudioVideoCallController::call_from(QByteArray peer_id)
 
 	m_state = CallRinging;
 	m_peer_id = peer_id;
+	m_peerRecommendedResolution = recommended_resolution;
 	m_caller_id = peer_id;
 	m_callee_id = Accounts::GetCurrentAccount().id;
 	callwindow = new CallWindow(peer_id, true);
@@ -516,7 +531,7 @@ void AudioVideoCallController::initiate_call()
 		return;
 
 	m_state = CallDialing;
-	skynet->StartCall(m_peer_id);
+	skynet->StartCall(m_peer_id, recommendedResolution());
 	/* play ringing tone */
 	playEarpieceTone(&TonePlayer::playCallInProgress);
 }
@@ -527,7 +542,7 @@ void AudioVideoCallController::accept_call()
 		return;
 
 	stopTones();
-	skynet->AcceptCall(m_peer_id);
+	skynet->AcceptCall(m_peer_id, recommendedResolution());
 	m_state = CallActive;
 	callwindow->call_started();
 	startAudioPipeline();

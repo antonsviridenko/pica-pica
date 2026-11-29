@@ -36,9 +36,11 @@ public:
 	void processCall();
 public slots:
 	void start_call(QByteArray peer_id);
-	void call_from(QByteArray peer_id);
+	// recommended_resolution - the largest video the peer wants to receive,
+	// from its 0x70/0x71
+	void call_from(QByteArray peer_id, QSize recommended_resolution);
 	void call_failed(QByteArray peer_id, QString reason);
-	void call_accepted(QByteArray peer_id);
+	void call_accepted(QByteArray peer_id, QSize recommended_resolution);
 	void call_rejected(QByteArray peer_id);
 	void call_hungup(QByteArray peer_id);
 	// the connection to the peer is gone, and whatever call it carried with it
@@ -82,6 +84,15 @@ private:
 	// decoder that is already running.
 	bool m_audioPlaybackStarted;
 	bool m_videoPlaybackStarted;
+
+	// The recommended resolution from the peer's 0x70/0x71: the camera is
+	// stepped down to fit it, see VideoDevice::limitCaptureSize(). A dimension
+	// of 0 is not limited.
+	QSize m_peerRecommendedResolution;
+
+	// What we send in our own 0x70/0x71, worked out from the settings and the
+	// screen the call window is on.
+	QSize recommendedResolution() const;
 
 	// Earpiece tones (ringback, busy, special information/unreachable),
 	// played through the "audio.playback_device" setting.

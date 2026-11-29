@@ -1014,20 +1014,28 @@ void SkyNet::do_SendMessage(QByteArray to, QString msg)
 
 }
 
-void SkyNet::AcceptCall(QByteArray from)
+// One dimension of the recommended resolution, as the 0x70/0x71 field holds
+// it: anything that does not fit means no limit rather than a wrapped one.
+static uint16_t recommended_dimension(int value)
 {
-	QMetaObject::invokeMethod(this, "do_AcceptCall", Qt::AutoConnection,
-	                           Q_ARG(QByteArray, from));
+	return (value > 0 && value <= 0xFFFF) ? (uint16_t)value : 0;
 }
 
-void SkyNet::do_AcceptCall(QByteArray from)
+void SkyNet::AcceptCall(QByteArray from, QSize recommended_resolution)
+{
+	QMetaObject::invokeMethod(this, "do_AcceptCall", Qt::AutoConnection,
+	                           Q_ARG(QByteArray, from), Q_ARG(QSize, recommended_resolution));
+}
+
+void SkyNet::do_AcceptCall(QByteArray from, QSize recommended_resolution)
 {
 	int ret = PICA_OK;
 	struct PICA_c2c *iptr;
 
 	if ((iptr = find_active_chan(from)))
 	{
-		ret = PICA_pickup_call(iptr);
+		ret = PICA_pickup_call(iptr, recommended_dimension(recommended_resolution.width()),
+		                       recommended_dimension(recommended_resolution.height()));
 
 		if (ret != PICA_OK)
 			emit CallFailed(from, QString(tr("Failed to pick up the call: %1")).arg(ret));
@@ -1162,13 +1170,13 @@ void SkyNet::do_SendVideoPacket(QByteArray to, quint16 seq_num, quint32 timestam
 	}
 }
 
-void SkyNet::StartCall(QByteArray to)
+void SkyNet::StartCall(QByteArray to, QSize recommended_resolution)
 {
 	QMetaObject::invokeMethod(this, "do_StartCall", Qt::AutoConnection,
-	                           Q_ARG(QByteArray, to));
+	                           Q_ARG(QByteArray, to), Q_ARG(QSize, recommended_resolution));
 }
 
-void SkyNet::do_StartCall(QByteArray to)
+void SkyNet::do_StartCall(QByteArray to, QSize recommended_resolution)
 {
 	if (!self_aware)
 	{
@@ -1181,7 +1189,8 @@ void SkyNet::do_StartCall(QByteArray to)
 
 	if ((iptr = find_active_chan(to)))
 	{
-		ret = PICA_start_call(iptr);
+		ret = PICA_start_call(iptr, recommended_dimension(recommended_resolution.width()),
+		                      recommended_dimension(recommended_resolution.height()));
 
 		if (ret != PICA_OK)
 			emit CallFailed(to, QString(tr("Failed to initiate the call: %1")).arg(ret));
@@ -1191,6 +1200,7 @@ void SkyNet::do_StartCall(QByteArray to)
 
 	call_waiting_c2c_connect = true;
 	call_waiting_to = to;
+	call_waiting_resolution = recommended_resolution;
 
 	struct PICA_c2c *chan = NULL;
 
@@ -1222,7 +1232,8 @@ void SkyNet::continue_start_call()
 
 	if ((iptr = find_active_chan(call_waiting_to)))
 	{
-		ret = PICA_start_call(iptr);
+		ret = PICA_start_call(iptr, recommended_dimension(call_waiting_resolution.width()),
+		                      recommended_dimension(call_waiting_resolution.height()));
 	}
 
 	if (ret != PICA_OK)
@@ -1427,14 +1438,14 @@ void SkyNet::emit_CallFailed(QByteArray peer_id, QString reason)
 	emit CallFailed(peer_id, reason);
 }
 
-void SkyNet::emit_IncomingCall(QByteArray from)
+void SkyNet::emit_IncomingCall(QByteArray from, QSize recommended_resolution)
 {
-	emit IncomingCall(from);
+	emit IncomingCall(from, recommended_resolution);
 }
 
-void SkyNet::emit_CallAccepted(QByteArray by)
+void SkyNet::emit_CallAccepted(QByteArray by, QSize recommended_resolution)
 {
-	emit CallAccepted(by);
+	emit CallAccepted(by, recommended_resolution);
 }
 
 void SkyNet::emit_CallRejected(QByteArray by)
@@ -1688,17 +1699,17 @@ void SkyNet::direct_c2c_established_cb(const unsigned char *peer_id, const char 
 	skynet->emit_ConnectionStatusUpdated(QByteArray((const char*)peer_id, PICA_ID_SIZE), QString("🔐: %1 direct c2c").arg(ciphersuitename));
 }
 
-void SkyNet::incoming_call_cb(const unsigned char *peer_id)
+void SkyNet::incoming_call_cb(const unsigned char *peer_id, uint16_t width, uint16_t height)
 {
-	skynet->emit_IncomingCall(QByteArray((const char*)peer_id, PICA_ID_SIZE));
+	skynet->emit_IncomingCall(QByteArray((const char*)peer_id, PICA_ID_SIZE), QSize(width, height));
 }
 
-void SkyNet::call_picked_up_cb(const unsigned char *peer_id)
+void SkyNet::call_picked_up_cb(const unsigned char *peer_id, uint16_t width, uint16_t height)
 {
 	QByteArray peer((const char*)peer_id, PICA_ID_SIZE);
 
 	skynet->call_active_set(true, peer);
-	skynet->emit_CallAccepted(peer);
+	skynet->emit_CallAccepted(peer, QSize(width, height));
 }
 
 void SkyNet::call_rejected_cb(const unsigned char *peer_id)

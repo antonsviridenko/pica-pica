@@ -174,9 +174,11 @@
 #define PICA_PROTO_N2NALLOW_SIZE 58
 #define PICA_PROTO_N2NNOTFOUND_SIZE 58
 
-// 0x70 and 0x71: probe token, then a list of up to this many addresses in the
+// 0x70 and 0x71: probe token, recommended resolution (width and height,
+// uint16_t little-endian each), then a list of up to this many addresses in the
 // 0xA4 format that the receiver uses
 #define PICA_PROTO_CALL_TOKENSIZE 8
+#define PICA_PROTO_CALL_RESOLUTIONSIZE 4
 #define PICA_PROTO_CALL_MAXADDRS 8
 #define PICA_PROTO_MEDIAPROBE_SIZE (2 + PICA_PROTO_CALL_TOKENSIZE)
 #define PICA_PROTO_CALLREJ_SIZE 4
