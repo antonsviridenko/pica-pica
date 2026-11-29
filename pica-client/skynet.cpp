@@ -75,6 +75,11 @@ SkyNet::SkyNet()
 
 	};
 
+	cbs.call_reception_report_cb = call_reception_report_cb;
+
+	// emitted from this object's thread, delivered on the GUI thread
+	qRegisterMetaType<CallReceptionReport>("CallReceptionReport");
+
 	PICA_client_init(&cbs);
 
 	this->active_nodelink = NULL;
@@ -1483,6 +1488,11 @@ void SkyNet::emit_CallMediaTransportChanged(QByteArray peer_id, bool direct_udp,
 	emit CallMediaTransportChanged(peer_id, direct_udp, ciphersuitename, max_payload);
 }
 
+void SkyNet::emit_CallReceptionReported(QByteArray peer_id, CallReceptionReport report)
+{
+	emit CallReceptionReported(peer_id, report);
+}
+
 //callbacks
 
 void SkyNet::newmsg_cb(const unsigned char *peer_id, const char *msgbuf, unsigned int nb, int type)
@@ -1760,4 +1770,21 @@ void SkyNet::call_media_transport_cb(const unsigned char *peer_id, int transport
 	skynet->emit_CallMediaTransportChanged(peer, direct_udp,
 	                                       ciphersuitename ? QString::fromLatin1(ciphersuitename) : QString(),
 	                                       max_payload);
+}
+
+void SkyNet::call_reception_report_cb(const unsigned char *peer_id, const struct PICA_call_reception_report *report)
+{
+	CallReceptionReport r;
+
+	r.periodMs = report->period;
+	r.audioReceived = report->audio_received;
+	r.audioLost = report->audio_lost;
+	r.videoReceived = report->video_received;
+	r.videoLost = report->video_lost;
+	r.audioOctets = report->audio_octets;
+	r.videoOctets = report->video_octets;
+	r.queuingDelayMs = report->queuing_delay == PICA_PROTO_CALL_RECEPTION_REPORT_DELAY_UNKNOWN
+	                   ? -1 : report->queuing_delay;
+
+	skynet->emit_CallReceptionReported(QByteArray((const char*)peer_id, PICA_ID_SIZE), r);
 }

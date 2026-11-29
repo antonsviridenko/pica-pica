@@ -164,7 +164,19 @@ CallSettings CallSettings::load()
 	Settings st(config_dbname);
 	CallSettings cs;
 
-	cs.videoCodec = st.loadValue("call.video_codec", QLatin1String(kCallVideoCodecs[0].name)).toString();
+	// Adaptive when never set, or set to something this build does not know.
+	const QString preset = st.loadValue("call.quality_preset", "adaptive").toString();
+
+	if (preset == QLatin1String("max"))
+		cs.qualityPreset = CallQualityMax;
+	else if (preset == QLatin1String("economy"))
+		cs.qualityPreset = CallQualityEconomy;
+	else if (preset == QLatin1String("custom"))
+		cs.qualityPreset = CallQualityCustom;
+	else
+		cs.qualityPreset = CallQualityAdaptive;
+
+	cs.videoCodec =st.loadValue("call.video_codec", QLatin1String(kCallVideoCodecs[0].name)).toString();
 	cs.audioCodec = st.loadValue("call.audio_codec", QLatin1String(kCallAudioCodecs[0].name)).toString();
 
 	cs.videoBitrateKbps = st.loadValue("call.video_bitrate_kbps", kDefaultVideoBitrateKbps).toInt();

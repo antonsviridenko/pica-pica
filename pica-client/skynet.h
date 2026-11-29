@@ -24,6 +24,7 @@
 #include "accounts.h"
 #include "directlistener.h"
 #include "directc2csettings.h"
+#include "callquality.h"
 #include <QObject>
 #include <QThread>
 #include <QMap>
@@ -114,6 +115,8 @@ signals:
 	 *  data one media packet can carry from now on.
 	 */
 	void CallMediaTransportChanged(QByteArray peer_id, bool direct_udp, QString ciphersuitename, quint32 max_payload);
+	// The peer's 0x79: what it received of the media we sent it.
+	void CallReceptionReported(QByteArray peer_id, CallReceptionReport report);
 private:
 	// Constructed in init(), once this SkyNet instance is running on its
 	// own network thread and that thread's dedicated QSqlDatabase
@@ -223,6 +226,7 @@ private:
 	void emit_IncomingVideoPacket(QByteArray peer_id, quint16 seq_num, quint32 timestamp, QByteArray data);
 
 	void emit_CallMediaTransportChanged(QByteArray peer_id, bool direct_udp, QString ciphersuitename, quint32 max_payload);
+	void emit_CallReceptionReported(QByteArray peer_id, CallReceptionReport report);
 
 	static void newmsg_cb(const unsigned char *peer_id, const char* msgbuf, unsigned int nb, int type);
 
@@ -283,6 +287,8 @@ private:
 	static void call_video_packet_cb(const unsigned char *peer_id, uint16_t seq_num, uint32_t timestamp, uint16_t size, const char *pkt_data);
 
 	static void call_media_transport_cb(const unsigned char *peer_id, int transport, const char *ciphersuitename, unsigned int max_payload);
+
+	static void call_reception_report_cb(const unsigned char *peer_id, const struct PICA_call_reception_report *report);
 
 	bool online() const;
 	// Closes a listener that dcs no longer want and, with start set, begins

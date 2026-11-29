@@ -84,6 +84,9 @@ private:
 	// decoder that is already running.
 	bool m_audioPlaybackStarted;
 	bool m_videoPlaybackStarted;
+	// The codec of the peer's last 0x75, for telling a new size of the same
+	// stream from a new stream.
+	QString m_remoteVideoCodec;
 
 	// The recommended resolution from the peer's 0x70/0x71: the camera is
 	// stepped down to fit it, see VideoDevice::limitCaptureSize(). A dimension
@@ -175,6 +178,11 @@ private slots:
 	void incoming_video_packet(QByteArray peer_id, quint16 seq_num, quint32 timestamp, QByteArray data);
 
 	void media_transport_changed(QByteArray peer_id, bool direct_udp, QString ciphersuitename, quint32 max_payload);
+
+	// The peer's 0x79, passed on to the camera for CallQualityAdaptive.
+	void reception_reported(QByteArray peer_id, CallReceptionReport report);
+	// The camera moved to another picture size in the middle of the call.
+	void video_stream_changed(QString codec, int width, int height);
 
 	// Passes the window's video area on to the decoder, which produces frames
 	// at that size rather than leaving the window to resize each one.

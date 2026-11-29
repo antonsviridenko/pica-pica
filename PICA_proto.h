@@ -115,6 +115,7 @@
 // The only datagram of a call sent outside of DTLS, see "Establishing the
 // media connection" in doc/protocol-specification.txt.
 #define PICA_PROTO_MEDIAPROBE 0x78
+#define PICA_PROTO_CALL_RECEPTION_REPORT 0x79
 
 //size
 #define PICA_PROTO_INITREQ_SIZE 4
@@ -185,6 +186,9 @@
 #define PICA_PROTO_CALLFIN_SIZE 4
 #define PICA_PROTO_CALL_AUDIOPARAM_SIZE 24
 #define PICA_PROTO_CALL_VIDEOPARAM_SIZE 26
+#define PICA_PROTO_CALL_RECEPTION_REPORT_SIZE 22
+// queuing delay of a 0x79 whose sender received no audio packet to measure it by
+#define PICA_PROTO_CALL_RECEPTION_REPORT_DELAY_UNKNOWN 0xFFFF
 
 #define PICA_PROTO_N2NMSG_MAXDATASIZE 65476
 #define PICA_PROTO_C2CMSG_MAXDATASIZE 65532

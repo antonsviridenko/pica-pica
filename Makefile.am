@@ -186,6 +186,8 @@ pica-client/settings.cpp \
 pica-client/settings.h \
 pica-client/callsettings.cpp \
 pica-client/callsettings.h \
+pica-client/callquality.cpp \
+pica-client/callquality.h \
 pica-client/mediadevice.cpp \
 pica-client/mediadevice.h \
 pica-client/audiodevice.cpp \
