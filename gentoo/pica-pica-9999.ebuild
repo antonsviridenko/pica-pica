@@ -20,7 +20,7 @@ HOMEPAGE="http://picapica.im/"
 LICENSE="GPL-3"
 SLOT="0"
 
-IUSE="+client node upnp +vaapi pulseaudio X"
+IUSE="+client node upnp +vaapi pulseaudio +qrcode X"
 
 DEPEND=">=dev-libs/openssl-1.0.2r
 	upnp? ( >=net-libs/miniupnpc-2.0 )
@@ -47,6 +47,8 @@ DEPEND=">=dev-libs/openssl-1.0.2r
 		>=media-video/ffmpeg-4.2:=[alsa,opus,v4l,x264,pulseaudio?,vaapi?]
 
 		pulseaudio? ( media-libs/libpulse )
+
+		qrcode? ( >=media-libs/zxing-cpp-2.3.0-r1:= )
 
 		vaapi? (
 			dev-qt/qtbase:6[opengl]
@@ -82,7 +84,7 @@ src_configure() {
 	fi
 
 	econf $(use_with upnp miniupnpc)  $(use_enable client) $(use_enable node) --with-qt=qt6 \
-		${vaapiflags} $(use_enable pulseaudio pulse)
+		${vaapiflags} $(use_enable pulseaudio pulse) $(use_enable qrcode)
 }
 
 src_install() {

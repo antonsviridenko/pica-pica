@@ -31,6 +31,9 @@ public:
 	~ContactListWidget();
 
 	QAction *addcontactAct;
+#ifdef HAVE_QRCODE
+	QAction *scanqrAct;
+#endif
 	QAction *delcontactAct;
 	QAction *startchatAct;
 	QAction *startcallAct;
@@ -45,9 +48,18 @@ protected:
 
 private:
 	void setContactsStorage(Contacts *ct, bool show_blacklisted = false);
+	// Adds the contact with this Pica Pica ID, telling the user why not if it
+	// cannot be done. What both "Add Contact..." and "Scan the QR Code" end in.
+	void add_contact_id(const QByteArray &user_id);
 	Contacts* storage;
 	QList<Contacts::ContactRecord> contact_records;
-	QMap<QListWidgetItem*, Contacts::ContactRecord*> wgitem_to_recs;
+	// The record behind each list item, by value: pointing into contact_records
+	// instead would leave every entry dangling as soon as appending to the list
+	// made it reallocate, which a Qt 6 QList does like a vector.
+	QMap<QListWidgetItem*, Contacts::ContactRecord> wgitem_to_recs;
+	// The record behind the current item, or one with an empty id if there is
+	// none - no current item, or the "Blacklisted Contacts" separator.
+	Contacts::ContactRecord currentRecord() const;
 
 	//ChatWindow *cw_debug_remove;
 
@@ -58,6 +70,9 @@ public slots:
 
 private slots:
 	void add_contact();
+#ifdef HAVE_QRCODE
+	void scan_qr_code();
+#endif
 	void del_contact();
 	void start_chat();
 	void start_call();

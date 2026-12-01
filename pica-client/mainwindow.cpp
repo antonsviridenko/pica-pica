@@ -121,6 +121,9 @@ void MainWindow::createMenus()
 {
 	contactsMenu = menuBar()->addMenu(tr("&Contacts"));
 	contactsMenu->addAction(contact_list->addcontactAct);
+#ifdef HAVE_QRCODE
+	contactsMenu->addAction(contact_list->scanqrAct);
+#endif
 	contactsMenu->addAction(contact_list->showblacklistAct);
 	contactsMenu->addSeparator();
 	contactsMenu->addAction(action_center->ExitAct());

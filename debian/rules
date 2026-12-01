@@ -24,7 +24,7 @@ export DH_OPTIONS=-v
 # which is what Build-Depends and Depends name.
 override_dh_auto_configure:
 	dh_auto_configure -- --localstatedir=/var/lib --with-qt=qt5 \
-		--enable-vaapi --enable-vaapi-x11 --enable-pulse
+		--enable-vaapi --enable-vaapi-x11 --enable-pulse --enable-qrcode
 
 %:
 	dh $@ 

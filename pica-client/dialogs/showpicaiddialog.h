@@ -36,6 +36,9 @@ private slots:
 private:
 	QLabel *lbname_;
 	QLineEdit *picaid_;
+#ifdef HAVE_QRCODE
+	QLabel *qrcode_ = nullptr;
+#endif
 	QPushButton *btok_;
 
 };

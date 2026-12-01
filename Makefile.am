@@ -41,6 +41,8 @@ EXTRA_DIST = 	iniparser/LICENSE \
 			windows/installer32.nsi.in \
 			windows/installer64.nsi.in \
 			windows/mxe_ffmpeg_strip_excess_deps.patch \
+			windows/zxing-cpp.mk \
+			windows/zxing-cpp-test.cpp \
 			windows/mxe_qtbase_strip_excess_deps.patch \
 			windows/pica-client.exe.manifest.in \
 			windows/pica-client.nsi \
@@ -333,6 +335,22 @@ nodist_pica_client_pica_client_SOURCES += moc_vaapix11widget.cpp
 pica_client_pica_client_CPPFLAGS += $(VAAPI_X11_CFLAGS)
 pica_client_pica_client_LDADD += $(VAAPI_X11_LIBS)
 MOCFLAGS += -DHAVE_VAAPI_X11
+endif
+
+# Pica Pica IDs as QR codes: drawn in the "Show My Pica Pica ID" dialog, read
+# from the camera by the "Scan QR Code" one. Both through ZXing-C++.
+if PICA_QRCODE
+pica_client_pica_client_SOURCES += \
+pica-client/qrcode.cpp \
+pica-client/qrcode.h \
+pica-client/dialogs/qrscandialog.cpp \
+pica-client/dialogs/qrscandialog.h
+
+nodist_pica_client_pica_client_SOURCES += moc_qrcode.cpp moc_qrscandialog.cpp
+
+pica_client_pica_client_CPPFLAGS += $(ZXING_CFLAGS)
+pica_client_pica_client_LDADD += $(ZXING_LIBS)
+MOCFLAGS += -DHAVE_QRCODE
 endif
 
 pkgpicaclientdir = ${datarootdir}/pica-client

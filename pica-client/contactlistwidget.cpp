@@ -22,6 +22,9 @@
 #include "msguirouter.h"
 #include "filetransfercontroller.h"
 #include "audiovideocallcontroller.h"
+#ifdef HAVE_QRCODE
+#include "dialogs/qrscandialog.h"
+#endif
 #include <QMenu>
 #include <QMessageBox>
 #include <QContextMenuEvent>
@@ -35,6 +38,12 @@ ContactListWidget::ContactListWidget(QWidget *parent) :
 	addcontactAct = new QAction(tr("&Add Contact..."), this);
 	addcontactAct->setStatusTip(tr("add new contact"));
 	connect(addcontactAct, SIGNAL(triggered()), this, SLOT(add_contact()));
+
+#ifdef HAVE_QRCODE
+	scanqrAct = new QAction(tr("Scan the &QR Code..."), this);
+	scanqrAct->setStatusTip(tr("add new contact by scanning their Pica Pica ID with the camera"));
+	connect(scanqrAct, SIGNAL(triggered()), this, SLOT(scan_qr_code()));
+#endif
 
 
 	delcontactAct = new QAction(tr("&Delete Contact"), this);
@@ -84,6 +93,9 @@ void ContactListWidget::contextMenuEvent(QContextMenuEvent *event)
 		menu.addAction(delcontactAct);
 
 	menu.addAction(addcontactAct);
+#ifdef HAVE_QRCODE
+	menu.addAction(scanqrAct);
+#endif
 
 	if (this->itemAt(event->pos()) && wgitem_to_recs.contains(this->itemAt(event->pos())))
 	{
@@ -93,7 +105,7 @@ void ContactListWidget::contextMenuEvent(QContextMenuEvent *event)
 		menu.addAction(showidAct);
 		menu.addAction(sendfileAct);
 
-		if (wgitem_to_recs[this->itemAt(event->pos())]->type == Contacts::blacklisted)
+		if (wgitem_to_recs.value(this->itemAt(event->pos())).type == Contacts::blacklisted)
 		{
 			menu.addAction(removefromblacklistAct);
 		}
@@ -116,7 +128,7 @@ void ContactListWidget::setContactsStorage(Contacts *ct, bool show_blacklisted)
 	for (int i = 0; i < contact_records.size(); i++)
 	{
 		addItem(QString("(%1...) %2").arg(contact_records[i].id.toBase64().left(8).constData()).arg(contact_records[i].name));
-		wgitem_to_recs[this->item(i)] = &contact_records[i];
+		wgitem_to_recs[this->item(i)] = contact_records[i];
 		this->item(i)->setStatusTip(contact_records[i].id.toBase64());
 		this->item(i)->setToolTip(contact_records[i].id.toBase64().constData());
 	}
@@ -136,7 +148,7 @@ void ContactListWidget::setContactsStorage(Contacts *ct, bool show_blacklisted)
 		for (int i = 0; i < bl.size(); i++)
 		{
 			addItem(QString("(%1...) %2").arg(bl[i].id.toBase64().left(8).constData()).arg(bl[i].name));
-			wgitem_to_recs[this->item(i + offset)] = &contact_records[i + offset - 1];
+			wgitem_to_recs[this->item(i + offset)] = contact_records[i + offset - 1];
 			this->item(i + offset)->setStatusTip(bl[i].id.toBase64());
 			this->item(i + offset)->setToolTip(bl[i].id.toBase64().constData());
 		}
@@ -162,42 +174,80 @@ void ContactListWidget::add_contact()
 			return;
 		}
 
-		for(int i = 0; i < contact_records.size(); i++)
-			if (contact_records[i].id == user_id)
-			{
-				QMessageBox mbx;
-				mbx.setIcon(QMessageBox::Warning);
-				mbx.setText(tr("User \"(%1) %2\" already exists").arg(user_id.toBase64().constData()).arg(contact_records[i].name));
-				mbx.exec();
-				return;
-			}
+		add_contact_id(user_id);
+	}
+}
 
-		Contacts::ContactRecord r;
+#ifdef HAVE_QRCODE
+void ContactListWidget::scan_qr_code()
+{
+	QrScanDialog d(this);
 
-		r.id = user_id;
-		r.name = "";
+	if (d.exec() != QDialog::Accepted || d.scannedId().isEmpty())
+		return;
 
-		storage->Add(user_id);
+	// The same warning "Add Contact..." gives, and for the same reason: a code
+	// can be shown by anyone, so it is worth a look at who is holding it.
+	QMessageBox mbx;
+	mbx.setIcon(QMessageBox::Question);
+	mbx.setTextFormat(Qt::RichText);
+	mbx.setText(tr("<b>It is very important to make sure this ID actually belongs to the person you want to talk to.</b>"
+	               "<br><br>Add contact with Pica Pica ID<br><tt>%1</tt>?")
+	            .arg(QString::fromLatin1(d.scannedId().toBase64())));
+	mbx.addButton(QMessageBox::Yes);
+	mbx.addButton(QMessageBox::No);
+	mbx.setDefaultButton(QMessageBox::Yes);
 
-		if (!storage->isOK())
+	if (mbx.exec() == QMessageBox::Yes)
+		add_contact_id(d.scannedId());
+}
+#endif
+
+void ContactListWidget::add_contact_id(const QByteArray &user_id)
+{
+	for(int i = 0; i < contact_records.size(); i++)
+		if (contact_records[i].id == user_id)
 		{
 			QMessageBox mbx;
 			mbx.setIcon(QMessageBox::Warning);
-			mbx.setText(storage->GetLastError());
+			mbx.setText(tr("User \"(%1) %2\" already exists").arg(user_id.toBase64().constData()).arg(contact_records[i].name));
 			mbx.exec();
 			return;
 		}
 
-		addItem(QString("(%1) ").arg(user_id.toBase64().constData()));
-		contact_records.append(r);
-		wgitem_to_recs[this->item(this->count() - 1)] = &contact_records.last();
+	Contacts::ContactRecord r;
 
+	r.id = user_id;
+	r.name = "";
+
+	storage->Add(user_id);
+
+	if (!storage->isOK())
+	{
+		QMessageBox mbx;
+		mbx.setIcon(QMessageBox::Warning);
+		mbx.setText(storage->GetLastError());
+		mbx.exec();
+		return;
 	}
 
+	addItem(QString("(%1) ").arg(user_id.toBase64().constData()));
+	contact_records.append(r);
+	wgitem_to_recs[this->item(this->count() - 1)] = r;
+}
+
+Contacts::ContactRecord ContactListWidget::currentRecord() const
+{
+	return wgitem_to_recs.value(currentItem());
 }
 
 void ContactListWidget::del_contact()
 {
+	const Contacts::ContactRecord rec = currentRecord();
+
+	if (rec.id.isEmpty())
+		return;
+
 	QMessageBox mbx;
 	mbx.setText(QString(tr("Are you sure you want to remove user \"%1\" from your contact list?")).arg(currentItem()->text()));
 	mbx.setIcon(QMessageBox::Question);
@@ -210,7 +260,7 @@ void ContactListWidget::del_contact()
 		QByteArray rm_id;
 		QListWidgetItem *rm_ptr;
 
-		storage->Delete(rm_id = wgitem_to_recs[currentItem()]->id);
+		storage->Delete(rm_id = rec.id);
 		delete (rm_ptr = takeItem(currentRow()));
 
 		for(int i = 0; i < contact_records.size(); i++)
@@ -229,17 +279,28 @@ void ContactListWidget::del_contact()
 
 void ContactListWidget::start_chat()
 {
-	msguirouter->start_chat(wgitem_to_recs[currentItem()]->id);
+	const Contacts::ContactRecord rec = currentRecord();
+
+	if (!rec.id.isEmpty())
+		msguirouter->start_chat(rec.id);
 }
 
 void ContactListWidget::start_call()
 {
-	avctrl->start_call(wgitem_to_recs[currentItem()]->id);
+	const Contacts::ContactRecord rec = currentRecord();
+
+	if (!rec.id.isEmpty())
+		avctrl->start_call(rec.id);
 }
 
 void ContactListWidget::view_cert()
 {
-	QString cert_pem = storage->GetContactCert(wgitem_to_recs[currentItem()]->id);
+	const Contacts::ContactRecord rec = currentRecord();
+
+	if (rec.id.isEmpty())
+		return;
+
+	QString cert_pem = storage->GetContactCert(rec.id);
 
 	if (!storage->isOK())
 	{
@@ -264,9 +325,12 @@ void ContactListWidget::view_cert()
 
 void ContactListWidget::show_id()
 {
-	ShowPicaIdDialog d(wgitem_to_recs[currentItem()]->name,
-	                   wgitem_to_recs[currentItem()]->id,
-	                   tr("Contact's ID"));
+	const Contacts::ContactRecord rec = currentRecord();
+
+	if (rec.id.isEmpty())
+		return;
+
+	ShowPicaIdDialog d(rec.name, rec.id, tr("Contact's ID"));
 	d.exec();
 }
 
@@ -282,17 +346,30 @@ void ContactListWidget::show_blacklist(bool checked)
 
 void ContactListWidget::move_to_blacklist()
 {
-	storage->SetContactType(wgitem_to_recs[currentItem()]->id, Contacts::blacklisted);
+	const Contacts::ContactRecord rec = currentRecord();
+
+	if (rec.id.isEmpty())
+		return;
+
+	storage->SetContactType(rec.id, Contacts::blacklisted);
 	setContactsStorage(storage, showblacklistAct->isChecked());
 }
 
 void ContactListWidget::remove_from_blacklist()
 {
-	storage->SetContactType(wgitem_to_recs[currentItem()]->id, Contacts::regular);
+	const Contacts::ContactRecord rec = currentRecord();
+
+	if (rec.id.isEmpty())
+		return;
+
+	storage->SetContactType(rec.id, Contacts::regular);
 	setContactsStorage(storage, showblacklistAct->isChecked());
 }
 
 void ContactListWidget::send_file()
 {
-	ftctrl->send_file(wgitem_to_recs[currentItem()]->id);
+	const Contacts::ContactRecord rec = currentRecord();
+
+	if (!rec.id.isEmpty())
+		ftctrl->send_file(rec.id);
 }
