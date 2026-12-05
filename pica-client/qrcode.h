@@ -36,8 +36,11 @@
 QImage picaQrCodeImage(const QString &text, int quietZone = 4);
 
 // The Pica Pica ID a scanned code's text is the base64 form of, or an empty
-// QByteArray if it is not one - the same rule the "Add Contact" dialog applies
-// to what is typed into it.
+// QByteArray if it is not one. Stricter than what the "Add Contact" dialog
+// takes when typed in by hand: the text has to be base64 characters alone, of
+// exactly the length an ID makes, padding included. A code is scanned by
+// pointing a camera at whatever is in front of it, so an unrelated one has to
+// be turned down rather than read as far as it will go.
 QByteArray picaIdFromQrText(const QString &text);
 
 // Looks for a QR code in camera frames. Lives on a thread of its own: reading a

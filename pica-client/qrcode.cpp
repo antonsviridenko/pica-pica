@@ -86,9 +86,36 @@ QImage picaQrCodeImage(const QString &text, int quietZone)
 	}
 }
 
+// The base64 text of a Pica Pica ID always has the same shape: PICA_ID_SIZE
+// bytes make kQrIdTextSize characters, and since PICA_ID_SIZE leaves one byte
+// over a multiple of three, the last two of them are the padding "==".
+static const int kQrIdTextSize = (PICA_ID_SIZE + 2) / 3 * 4;
+
+static bool isBase64Char(char c)
+{
+	return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+	       || c == '+' || c == '/';
+}
+
 QByteArray picaIdFromQrText(const QString &text)
 {
-	const QByteArray id = QByteArray::fromBase64(text.trimmed().toLatin1()).left(PICA_ID_SIZE);
+	// Checked against the shape above before decoding, rather than by decoding
+	// and looking at what came out: QByteArray::fromBase64() skips over
+	// characters it does not know, so an unrelated code that happens to carry
+	// enough base64-looking characters - a web address, say - would otherwise
+	// decode into something the size of an ID and be taken for one.
+	static_assert(PICA_ID_SIZE % 3 == 1, "the ID's base64 text no longer ends with \"==\"");
+
+	const QByteArray base64 = text.trimmed().toLatin1();
+
+	if (base64.size() != kQrIdTextSize || !base64.endsWith("=="))
+		return QByteArray();
+
+	for (int i = 0; i < kQrIdTextSize - 2; i++)
+		if (!isBase64Char(base64.at(i)))
+			return QByteArray();
+
+	const QByteArray id = QByteArray::fromBase64(base64);
 
 	return id.size() == PICA_ID_SIZE ? id : QByteArray();
 }
