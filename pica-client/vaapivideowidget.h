@@ -82,8 +82,13 @@ private:
 	void *m_images[2];
 	int m_dmabufFds[4];
 	int m_numFds;
+	// The picture's size, which is not the size of the surface holding it -
+	// see importFrame().
 	int m_frameWidth;
 	int m_frameHeight;
+	// How much of the surface the picture occupies, in texture coordinates.
+	float m_cropU;
+	float m_cropV;
 	bool m_working;
 	bool m_reportedFailure;
 	bool m_describedSurface;

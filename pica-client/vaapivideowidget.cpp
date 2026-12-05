@@ -89,7 +89,8 @@ namespace
 
 VaapiVideoWidget::VaapiVideoWidget(QWidget *parent)
 	: QOpenGLWidget(parent), m_program(nullptr), m_numFds(0),
-	  m_frameWidth(0), m_frameHeight(0), m_working(true), m_reportedFailure(false),
+	  m_frameWidth(0), m_frameHeight(0), m_cropU(1.0f), m_cropV(1.0f),
+	  m_working(true), m_reportedFailure(false),
 	  m_describedSurface(false)
 {
 	m_textures[0] = m_textures[1] = 0;
@@ -244,8 +245,33 @@ bool VaapiVideoWidget::importFrame()
 	for (int i = 0; i < m_numFds; i++)
 		m_dmabufFds[i] = desc.objects[i].fd;
 
-	m_frameWidth = desc.width;
-	m_frameHeight = desc.height;
+	// The size of the picture, which is not the size of the surface it arrived
+	// in. A hardware decoder allocates surfaces at the codec's macroblock
+	// granularity - 16 rows for H.264 - so a 320x180 stream is decoded into a
+	// 320x192 surface, with the stream's own cropping telling everyone to
+	// ignore the last twelve rows. The AVFrame carries the cropped size, which
+	// is the picture; the descriptor only knows what was allocated.
+	m_frameWidth = m_frame->width;
+	m_frameHeight = m_frame->height;
+
+	// Where the picture ends inside the surface, so that the padding is not
+	// drawn along with it. What is in those rows is up to whatever encoded the
+	// stream: libx264 repeats the last row of the picture into them, which
+	// would pass unnoticed, but the VAAPI encoders leave them at Y=0,U=V=0,
+	// which is solid green - and it is the smallest sizes of the quality
+	// ladder that pad the most, twelve rows of 192 at 320x180 against none at
+	// 1280x720.
+	//
+	// Where there is padding the coordinate stops one luma texel short of it,
+	// because the filter is GL_LINEAR and sampling right at the boundary still
+	// mixes in the row beyond it. One luma texel is half a chroma texel, which
+	// keeps the chroma plane's filter off the padding as well - and chroma is
+	// where the green is. Sizes the codec already likes get no inset, having
+	// nothing to keep away from.
+	m_cropU = desc.width > (uint32_t)m_frameWidth
+	          ? (m_frameWidth - 1.0f) / desc.width : 1.0f;
+	m_cropV = desc.height > (uint32_t)m_frameHeight
+	          ? (m_frameHeight - 1.0f) / desc.height : 1.0f;
 
 	// Logged once: how the driver actually laid the surface out is the first
 	// thing worth knowing when the picture comes out wrong.
@@ -265,11 +291,12 @@ bool VaapiVideoWidget::importFrame()
 			          .arg(desc.objects[object].drm_format_modifier, 0, 16);
 		}
 
-		qDebug() << QString("VAAPI surface for display: %1x%2 fourcc=0x%3 objects=%4 layers=%5%6")
+		qDebug() << QString("VAAPI surface for display: %1x%2 holding a %7x%8 picture, fourcc=0x%3 objects=%4 layers=%5%6")
 		            .arg(desc.width).arg(desc.height)
 		            .arg(desc.fourcc, 0, 16)
 		            .arg(desc.num_objects).arg(desc.num_layers)
-		            .arg(layers);
+		            .arg(layers)
+		            .arg(m_frameWidth).arg(m_frameHeight);
 	}
 
 	// Two layers for NV12: the luma plane, then the interleaved chroma plane
@@ -371,13 +398,14 @@ void VaapiVideoWidget::paintGL()
 		 sx,  sy
 	};
 	// Flipped vertically: video rows run top to bottom, OpenGL's origin is at
-	// the bottom left.
+	// the bottom left. Stopping short of 1.0 is what leaves the surface's
+	// padding out of the picture, see importFrame().
 	const GLfloat texcoords[] =
 	{
-		0.0f, 1.0f,
-		1.0f, 1.0f,
-		0.0f, 0.0f,
-		1.0f, 0.0f
+		0.0f,     m_cropV,
+		m_cropU,  m_cropV,
+		0.0f,     0.0f,
+		m_cropU,  0.0f
 	};
 
 	m_program->bind();
