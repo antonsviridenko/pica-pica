@@ -24,7 +24,8 @@
 #include <cmath>
 #include <cstring>
 
-#ifdef Q_OS_LINUX
+// Qt defines Q_OS_LINUX on Android as well, which has no ALSA
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
 #include <alsa/asoundlib.h>
 #endif
 
@@ -1465,7 +1466,7 @@ static QList<MediaDeviceInfo> enumeratePulse(enum MediaDeviceStreamDirection dir
 
 #endif // HAVE_LIBPULSE
 
-#ifdef Q_OS_LINUX
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
 
 static QList<MediaDeviceInfo> enumerateAlsa(enum MediaDeviceStreamDirection dir)
 {
@@ -1509,7 +1510,7 @@ static QList<MediaDeviceInfo> enumerateAlsa(enum MediaDeviceStreamDirection dir)
 	return result;
 }
 
-#endif // Q_OS_LINUX
+#endif // Q_OS_LINUX && !Q_OS_ANDROID
 
 QList<MediaDeviceInfo> AudioDevice::Enumerate(enum MediaDeviceStreamDirection dir)
 {
@@ -1523,7 +1524,7 @@ QList<MediaDeviceInfo> AudioDevice::Enumerate(enum MediaDeviceStreamDirection di
 		return enumeratePulse(dir);
 #endif
 
-#ifdef Q_OS_LINUX
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
 	if (driver == QLatin1String("alsa"))
 		return enumerateAlsa(dir);
 #endif
@@ -1597,7 +1598,14 @@ QString AudioDevice::PlatformDriverName(enum MediaDeviceStreamDirection dir)
 {
 	Q_UNUSED(dir)
 
-#if defined(Q_OS_LINUX)
+#if defined(Q_OS_ANDROID)
+	// libavdevice has nothing for Android audio, and the platform's echo
+	// cancellation is only had by opening a stream as part of a voice call,
+	// so this goes the way of Windows and macOS: AAudio, through a native
+	// backend. Until that backend exists, NativeAudioBackend::create() finds
+	// none and a call reports the audio device as missing.
+	return QStringLiteral("platform-aaudio");
+#elif defined(Q_OS_LINUX)
 	// Both directions come from the same setting. ALSA is the default because
 	// it is the one interface guaranteed to be there; "pulse" is worth
 	// choosing on a desktop, where it (or PipeWire wearing its face) is what

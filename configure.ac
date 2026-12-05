@@ -83,6 +83,12 @@ AC_CHECK_LIB([pthread], [pthread_create])
 AC_ARG_ENABLE([node],
     AS_HELP_STRING([--disable-node], [Disable build of pica-node]))
 
+#pica-node is a server and Android a client platform, so an Android build
+#leaves it out unless asked for - and android/build-dependencies.sh builds
+#neither of the libevent and sqlite3 it would need
+AS_CASE([$host],
+	[*-linux-android*], [AS_IF([test "x$enable_node" = x], [enable_node=no])])
+
 AS_IF([test "x$enable_node" != "xno"], [
   PICA_NODE_ENABLED=yes
 ])
@@ -170,6 +176,19 @@ AS_IF([test "x$PICA_CLIENT_ENABLED" = "xyes"],[
 #AC_PROG_CXX
 PKG_CHECK_MODULES([QT_DEPENDENCIES], [$QT_MODULES])
 AS_CASE([$host],
+	[*-linux-android*],
+		[
+		#ahead of the Linux case below, which the Android triplets match
+		#too: there is no ALSA on Android. Native libraries are linked for
+		#16 KB pages, which Android 15 devices can run with and Google Play
+		#requires; NDK r27 still defaults to 4 KB.
+		TARGET_OS=android
+		LDFLAGS="$LDFLAGS -Wl,-z,max-page-size=16384"
+		#PulseAudio and VAAPI do not exist there: not looked for unless
+		#asked for, rather than looked for and warned about
+		AS_IF([test "x$enable_pulse" = x], [enable_pulse=no])
+		AS_IF([test "x$enable_vaapi" = x], [enable_vaapi=no])
+		],
 	[*-linux-*],
 		[
 		PKG_CHECK_MODULES([PLATFORM_DEPS],["alsa"])
@@ -537,7 +556,69 @@ AC_MSG_RESULT([$PICA_WINDOWS_VERSION])
 AC_SUBST([PICA_WINDOWS_VERSION])
 AC_SUBST([PICA_WINDOWS_VERSION_COMMAS])
 
+#Android packaging. On Android pica-client is the shared library Qt's Java
+#side loads, and "make apk" hands it to androiddeployqt, which packages it
+#with the Qt libraries and plugins it uses through Gradle. What it needs to
+#know about the SDK, the NDK and Qt comes from the config.site
+#android/build-dependencies.sh writes - see android/README.md.
+AC_ARG_VAR([ANDROID_SDK_ROOT], [Android SDK, for building the APK])
+AC_ARG_VAR([ANDROID_NDK_ROOT], [Android NDK, for building the APK])
+AC_ARG_VAR([ANDROID_API], [minimum Android API level the APK runs on])
+AC_ARG_VAR([ANDROID_PLATFORM], [Android SDK platform the APK is built against, e.g. android-36])
+AC_ARG_VAR([ANDROID_BUILD_TOOLS_VERSION], [Android SDK build tools to package with])
+AC_ARG_VAR([QT_ANDROID_DIR], [Qt for Android installation for this ABI])
+AC_ARG_VAR([QT_HOST_DIR], [host Qt of the same version, with androiddeployqt])
+AC_ARG_VAR([JAVA_HOME], [JDK for Gradle, 21 or newer])
+
+AS_IF([test "x$TARGET_OS" = xandroid && test "x$PICA_CLIENT_ENABLED" = xyes], [
+	AS_CASE([$host_cpu],
+		[aarch64], [ANDROID_ABI=arm64-v8a],
+		[x86_64],  [ANDROID_ABI=x86_64],
+		[AC_MSG_ERROR([no Android ABI known for $host_cpu - arm64-v8a and x86_64 are supported])])
+
+	for pica_android_var in ANDROID_SDK_ROOT ANDROID_NDK_ROOT ANDROID_API ANDROID_PLATFORM \
+	                        ANDROID_BUILD_TOOLS_VERSION QT_ANDROID_DIR QT_HOST_DIR JAVA_HOME
+	do
+		eval "pica_android_value=\$$pica_android_var"
+		AS_IF([test "x$pica_android_value" = x],
+			[AC_MSG_ERROR([$pica_android_var is not set. An Android build is configured with the config.site that android/build-dependencies.sh writes: CONFIG_SITE=.../android/prefix/$ANDROID_ABI/share/config.site])])
+	done
+
+	AC_PATH_PROG([ANDROIDDEPLOYQT], [androiddeployqt], [notfound], [$QT_HOST_DIR/bin])
+	AS_IF([test "x$ANDROIDDEPLOYQT" = xnotfound],
+		[AC_MSG_ERROR([androiddeployqt not found in $QT_HOST_DIR/bin])])
+
+	#the NDK's prebuilt toolchain directory is named after the machine it
+	#runs on, and androiddeployqt wants that name
+	AC_MSG_CHECKING([for the NDK host name])
+	ANDROID_NDK_HOST=`uname -s | tr A-Z a-z`-`uname -m`
+	AS_IF([test -d "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/$ANDROID_NDK_HOST"],
+		[AC_MSG_RESULT([$ANDROID_NDK_HOST])],
+		[AC_MSG_ERROR([$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/$ANDROID_NDK_HOST does not exist])])
+
+	ANDROID_TARGET_SDK=`echo "$ANDROID_PLATFORM" | sed 's/^android-//'`
+
+	#Besides Qt, webrtc-audio-processing is the one shared library the APK
+	#carries; androiddeployqt only finds Qt's libraries by itself
+	AC_MSG_CHECKING([for libraries to package besides Qt's])
+	ANDROID_EXTRA_LIBS=
+	pica_android_lib="`$PKG_CONFIG --variable=libdir webrtc-audio-processing-$WEBRTC_AUDIO_PROCESSING_MAJOR`/libwebrtc-audio-processing-$WEBRTC_AUDIO_PROCESSING_MAJOR.so"
+	AS_IF([test -f "$pica_android_lib"], [ANDROID_EXTRA_LIBS=$pica_android_lib])
+	AC_MSG_RESULT([${ANDROID_EXTRA_LIBS:-none}])
+
+	#versionCode has to be an integer that grows with every release; the
+	#four numbers of the Windows version above make one
+	PICA_ANDROID_VERSION_CODE=`echo "$PICA_WINDOWS_VERSION" | awk -F. '{ print $1 * 1000000 + $2 * 10000 + $3 * 100 + $4 }'`
+])
+
+AC_SUBST([ANDROID_ABI])
+AC_SUBST([ANDROID_NDK_HOST])
+AC_SUBST([ANDROID_TARGET_SDK])
+AC_SUBST([ANDROID_EXTRA_LIBS])
+AC_SUBST([PICA_ANDROID_VERSION_CODE])
+
 AM_CONDITIONAL([TARGET_WINDOWS], [test x$TARGET_OS = xwindows])
 AM_CONDITIONAL([TARGET_DARWIN], [test x$TARGET_OS = xdarwin])
-AC_CONFIG_FILES([Makefile windows/installer32.nsi windows/installer64.nsi windows/pica-client.exe.manifest windows/pica-node.exe.manifest])
+AM_CONDITIONAL([TARGET_ANDROID], [test x$TARGET_OS = xandroid])
+AC_CONFIG_FILES([Makefile windows/installer32.nsi windows/installer64.nsi windows/pica-client.exe.manifest windows/pica-node.exe.manifest android/deployment-settings.json])
 AC_OUTPUT
