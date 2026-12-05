@@ -148,6 +148,18 @@ int PICA_get_private_ifaddrs_ipv4(in_addr_t *addrs, in_addr_t *masks, int maxcou
  */
 int PICA_find_subnet_ipv4(in_addr_t addr, const in_addr_t *addrs, const in_addr_t *masks, int count);
 
+/**
+ * Link MTU of the network interface that has the given IPv4 address, i.e.
+ * the largest IP packet that interface sends without fragmenting it. For a
+ * peer on the same network this is the whole path MTU, there being nothing
+ * in between to fragment anything.
+ * \param ifaddr an interface address as reported by PICA_get_ifaddrs_ipv4()
+ * or PICA_get_private_ifaddrs_ipv4(), network byte order
+ * \return the MTU in octets, or 0 if there is no such interface or the
+ * system cannot be asked
+ */
+int PICA_get_ifmtu_ipv4(in_addr_t ifaddr);
+
 in_addr_t PICA_guess_listening_addr_ipv4();
 
 /**

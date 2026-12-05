@@ -28,8 +28,16 @@
 
 #ifndef WIN32
 #include <sys/types.h>
+#include <sys/socket.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
 #include <ifaddrs.h>
 #include <net/if.h>
+/* SIOCGIFMTU lives here on the BSDs and on Apple's systems, in
+ * <sys/ioctl.h> on Linux and Android */
+#ifndef __linux__
+#include <sys/sockio.h>
+#endif
 #endif
 
 #define PREFIX4   htonl(0xf0000000U)
@@ -325,6 +333,119 @@ int PICA_find_subnet_ipv4(in_addr_t addr, const in_addr_t *addrs, const in_addr_
 
 	return -1;
 }
+
+#ifndef WIN32
+int PICA_get_ifmtu_ipv4(in_addr_t ifaddr)
+{
+	struct ifaddrs *ifaddr_list, *ifa;
+	int sck;
+	int mtu = 0;
+
+	/* getifaddrs() reports the MTU on the BSDs only, in the ifa_data of the
+	 * link layer entry of an interface rather than of its IPv4 one - so the
+	 * address is looked up here only to learn the interface name, and the
+	 * MTU is asked for by the one call that answers it everywhere.
+	 */
+	if (getifaddrs(&ifaddr_list) == -1)
+		return 0;
+
+	sck = socket(AF_INET, SOCK_DGRAM, 0);
+
+	if (sck < 0)
+	{
+		freeifaddrs(ifaddr_list);
+		return 0;
+	}
+
+	for (ifa = ifaddr_list; ifa != NULL; ifa = ifa->ifa_next)
+	{
+		struct ifreq ifr;
+
+		if (ifa->ifa_addr == NULL || ifa->ifa_addr->sa_family != AF_INET || ifa->ifa_name == NULL)
+			continue;
+
+		if (((struct sockaddr_in*)ifa->ifa_addr)->sin_addr.s_addr != ifaddr)
+			continue;
+
+		memset(&ifr, 0, sizeof(ifr));
+		snprintf(ifr.ifr_name, sizeof(ifr.ifr_name), "%s", ifa->ifa_name);
+
+		if (ioctl(sck, SIOCGIFMTU, &ifr) == 0 && ifr.ifr_mtu > 0)
+			mtu = ifr.ifr_mtu;
+
+		break;
+	}
+
+	close(sck);
+	freeifaddrs(ifaddr_list);
+
+	return mtu;
+}
+#else
+int PICA_get_ifmtu_ipv4(in_addr_t ifaddr)
+{
+	PMIB_IPADDRTABLE table = NULL;
+	MIB_IFROW row;
+	ULONG size = 0;
+	DWORD ret;
+	DWORD i;
+	DWORD ifindex = 0;
+	int found = 0;
+	int tries;
+
+	/* as in PICA_get_private_ifaddrs_ipv4(): the address table gives the
+	 * interface index, GetIfEntry() the MTU of the interface it belongs to
+	 */
+	for (tries = 0; tries < 3; tries++)
+	{
+		ret = GetIpAddrTable(table, &size, FALSE);
+
+		if (ret == NO_ERROR)
+			break;
+
+		free(table);
+		table = NULL;
+
+		if (ret != ERROR_INSUFFICIENT_BUFFER)
+			return 0;
+
+		table = (PMIB_IPADDRTABLE)malloc(size);
+
+		if (!table)
+			return 0;
+	}
+
+	if (ret != NO_ERROR || !table)
+	{
+		free(table);
+		return 0;
+	}
+
+	for (i = 0; i < table->dwNumEntries; i++)
+		if ((in_addr_t)table->table[i].dwAddr == ifaddr)
+		{
+			ifindex = table->table[i].dwIndex;
+			found = 1;
+			break;
+		}
+
+	free(table);
+
+	if (!found)
+		return 0;
+
+	memset(&row, 0, sizeof(row));
+	row.dwIndex = ifindex;
+
+	if (GetIfEntry(&row) != NO_ERROR)
+		return 0;
+
+	if (row.dwMtu == 0 || row.dwMtu > 0xFFFF)
+		return 0;
+
+	return (int)row.dwMtu;
+}
+#endif
 
 in_addr_t PICA_guess_listening_addr_ipv4()
 {

@@ -239,6 +239,7 @@ static struct PICA_media_channel *media_channel_new(struct PICA_c2c *c2c)
 	m->sck = -1;
 	m->started = time(0);
 	m->last_tx = m->started;
+	m->link_mtu = PICA_MEDIA_LINK_MTU;
 
 	return m;
 }
@@ -1025,6 +1026,14 @@ int PICA_media_send(struct PICA_c2c *c2c, const unsigned char *buf, unsigned int
 	if (!PICA_media_is_active(c2c))
 		return PICA_ERRINVARG;
 
+	/* Counted before the write rather than after it: a datagram the system
+	 * refuses as too large never leaves this host, which is exactly one of
+	 * the ways a path that cannot carry it shows up, see
+	 * PICA_media_peer_report().
+	 */
+	if (buf[0] == PICA_PROTO_CALL_VIDEO_PACKET)
+		m->tx_video++;
+
 	ret = SSL_write(m->ssl, buf, len);
 
 	if (ret > 0)
@@ -1045,6 +1054,139 @@ int PICA_media_send(struct PICA_c2c *c2c, const unsigned char *buf, unsigned int
 	return PICA_OK;
 }
 
+/* Sizes the datagrams of an established connection, and with that what one
+ * media packet can carry: tells OpenSSL and works out what a datagram has
+ * left over once the DTLS record overhead of the negotiated ciphersuite is
+ * paid.
+ *
+ * SSL_set_mtu() is what works after the handshake - DTLS_set_link_mtu() is
+ * only converted into the working MTU on the handshake write path, where it
+ * would sit unused. The value it sets survives whatever the handshake path
+ * does afterwards, a retransmitted final flight included: the link MTU given
+ * before the handshake has been consumed by then.
+ */
+static void media_set_link_mtu(struct PICA_media_channel *m, unsigned int link_mtu)
+{
+	m->link_mtu = link_mtu;
+
+	SSL_set_mtu(m->ssl, m->link_mtu - PICA_MEDIA_IPUDP_OVERHEAD);
+
+#if OPENSSL_VERSION_NUMBER >= 0x10100000L
+	m->max_payload = (unsigned int)DTLS_get_data_mtu(m->ssl);
+#else
+	/* DTLS record header, explicit nonce and authentication tag of the
+	 * ciphersuites Pica Pica uses
+	 */
+	m->max_payload = m->link_mtu - PICA_MEDIA_IPUDP_OVERHEAD - 13 - 8 - 16;
+#endif
+}
+
+/* The size to run an established connection at. If the peer's address is on
+ * a private network this host is on, as for the probes of attempt 2 (see
+ * is_probe_target()), then the two clients are on the same network and
+ * nothing in between can need the datagrams any smaller than that network
+ * carries - so the connection uses the MTU of the interface facing it
+ * instead of the size every path is assumed to carry. It is read from the
+ * system rather than assumed to be Ethernet's 1500: an interface with a
+ * private address and a netmask of its own is just as likely to be a VPN
+ * tunnel, where it is several dozen octets less.
+ *
+ * Only ever asked once the handshake is over, never before it: a value too
+ * large for the path costs media packets, which the call survives and
+ * PICA_media_peer_report() undoes, while during the handshake it would cost
+ * the whole media connection, see PICA_MEDIA_LINK_MTU.
+ */
+static unsigned int media_local_link_mtu(struct PICA_media_channel *m)
+{
+	in_addr_t ifaddrs[PICA_IFADDRS_MAX], ifmasks[PICA_IFADDRS_MAX];
+	in_addr_t peer = m->peer_addr.sin_addr.s_addr;
+	char addrstr[PICA_MEDIA_ADDRSTRSIZE];
+	int ifcount, i, mtu;
+
+	if (!PICA_is_private_addr_ipv4(peer))
+		return PICA_MEDIA_LINK_MTU;
+
+	ifcount = PICA_get_private_ifaddrs_ipv4(ifaddrs, ifmasks, PICA_IFADDRS_MAX);
+	i = PICA_find_subnet_ipv4(peer, ifaddrs, ifmasks, ifcount);
+
+	if (i < 0)
+		return PICA_MEDIA_LINK_MTU;
+
+	mtu = PICA_get_ifmtu_ipv4(ifaddrs[i]);
+
+	fprintf(stderr, "media: %s is on the local network of %u.%u.%u.%u, interface MTU %i\n",
+	        media_addrstr(&m->peer_addr, addrstr),
+	        (unsigned int)(((const unsigned char*)&ifaddrs[i])[0]),
+	        (unsigned int)(((const unsigned char*)&ifaddrs[i])[1]),
+	        (unsigned int)(((const unsigned char*)&ifaddrs[i])[2]),
+	        (unsigned int)(((const unsigned char*)&ifaddrs[i])[3]),
+	        mtu);
+
+	if (mtu > PICA_MEDIA_MAX_LINK_MTU)
+		mtu = PICA_MEDIA_MAX_LINK_MTU;
+
+	/* an interface the system reports nothing about, or one carrying less
+	 * than is assumed anyway - the smaller datagrams go through such a link
+	 * as they are */
+	if (mtu <= PICA_MEDIA_LINK_MTU)
+		return PICA_MEDIA_LINK_MTU;
+
+	return (unsigned int)mtu;
+}
+
+void PICA_media_peer_report(struct PICA_c2c *c2c, const struct PICA_call_reception_report *r)
+{
+	struct PICA_media_channel *m = c2c->media;
+	unsigned int sent;
+	unsigned int mtu;
+
+	if (!PICA_media_is_active(c2c))
+		return;
+
+	/* the window the next report will be judged by starts here, whatever
+	 * this one says */
+	sent = m->tx_video;
+	m->tx_video = 0;
+
+	/* Nothing arriving at all, or nothing sent to arrive, says nothing
+	 * about the size of the datagrams: for that the small packets have to
+	 * be getting through while the large ones do not.
+	 */
+	if (m->link_mtu <= PICA_MEDIA_MIN_LINK_MTU
+	        || r->audio_received == 0
+	        || sent < PICA_MEDIA_BLACKHOLE_MIN_PACKETS
+	        || (unsigned int)r->video_received * PICA_MEDIA_BLACKHOLE_RATIO >= sent)
+	{
+		m->blackhole_periods = 0;
+		return;
+	}
+
+	fprintf(stderr, "media: the peer received %u of %u video packets and %u audio ones"
+	        " - the path may not carry %u octet datagrams\n",
+	        (unsigned int)r->video_received, sent, (unsigned int)r->audio_received, m->link_mtu);
+
+	if (++m->blackhole_periods < PICA_MEDIA_BLACKHOLE_PERIODS)
+		return;
+
+	m->blackhole_periods = 0;
+
+	/* First back to the size every path is expected to carry, which is all
+	 * there is to undo when this connection raised it for a local network;
+	 * only if that is losing the video too does the assumption itself turn
+	 * out to be wrong on this path.
+	 */
+	mtu = m->link_mtu > PICA_MEDIA_LINK_MTU ? PICA_MEDIA_LINK_MTU : PICA_MEDIA_MIN_LINK_MTU;
+
+	media_set_link_mtu(m, mtu);
+
+	fprintf(stderr, "media: datagrams of this connection lowered to %u octets\n", m->link_mtu);
+
+	/* what one media packet can carry has changed, and the sending side of
+	 * the call has to hear about it - the same way it heard the size this
+	 * connection started with */
+	PICA_media_transport_changed(c2c, PICA_CALL_TRANSPORT_MEDIAC2C, SSL_get_cipher_name(m->ssl));
+}
+
 static void media_activate(struct PICA_media_channel *m)
 {
 	int ret;
@@ -1060,14 +1202,7 @@ static void media_activate(struct PICA_media_channel *m)
 		return;
 	}
 
-#if OPENSSL_VERSION_NUMBER >= 0x10100000L
-	m->max_payload = (unsigned int)DTLS_get_data_mtu(m->ssl);
-#else
-	/* DTLS record header, explicit nonce and authentication tag of the
-	 * ciphersuites Pica Pica uses
-	 */
-	m->max_payload = PICA_MEDIA_LINK_MTU - PICA_MEDIA_IPUDP_OVERHEAD - 13 - 8 - 16;
-#endif
+	media_set_link_mtu(m, media_local_link_mtu(m));
 
 	m->state = PICA_MEDIA_STATE_ACTIVE;
 

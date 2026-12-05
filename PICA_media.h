@@ -44,9 +44,27 @@
 
 /* Link MTU assumed for a mediac2c connection until path MTU discovery
  * (RFC 8899) is implemented. 1200 octets is the value QUIC uses as the size
- * every path is expected to carry.
+ * every path is expected to carry. The DTLS handshake always runs at this
+ * size, whatever the path turns out to be: a handshake message too large for
+ * the path is simply never answered, and the connection is lost along with
+ * the whole attempt.
  */
 #define PICA_MEDIA_LINK_MTU 1200
+/* Largest link MTU a mediac2c connection ever uses, and with that the
+ * largest datagram one can send: the Ethernet MTU, which is what the local
+ * networks that get more than PICA_MEDIA_LINK_MTU out of this (see
+ * media_raise_local_mtu()) carry. An interface offering more than this -
+ * jumbo frames - is not taken at its word: the frames still have to cross
+ * switches, and the peer's interface, that may not be configured for them.
+ */
+#define PICA_MEDIA_MAX_LINK_MTU 1500
+/* Smallest link MTU a mediac2c connection ever uses: where the datagrams end
+ * up when even PICA_MEDIA_LINK_MTU turns out to be too large for the path,
+ * see PICA_media_peer_report(). Low enough to get through a tunnel inside a
+ * tunnel, and still large enough that one video packet carries something
+ * worth sending.
+ */
+#define PICA_MEDIA_MIN_LINK_MTU 1000
 /* IPv4 + UDP headers */
 #define PICA_MEDIA_IPUDP_OVERHEAD 28
 
@@ -116,6 +134,27 @@
  * drift of the two clocks.
  */
 #define PICA_MEDIA_DELAY_BASELINE_PERIODS 15
+
+/* A path that carries the small audio packets but none of the datagram sized
+ * video ones is one whose MTU is smaller than this connection assumed. It
+ * cannot be told apart from an ordinary bad link in one report, so the
+ * datagrams are only made smaller once this many reports in a row say the
+ * same thing - at PICA_MEDIA_REPORT_INTERVAL each, see
+ * PICA_media_peer_report().
+ */
+#define PICA_MEDIA_BLACKHOLE_PERIODS 2
+/* A report says nothing about the size of the datagrams unless this many
+ * video packets were sent in the period it covers: at a low enough rate the
+ * loss of a few packets is the ordinary kind, and the packets are too small
+ * for their size to be what stops them anyway.
+ */
+#define PICA_MEDIA_BLACKHOLE_MIN_PACKETS 16
+/* How much of the video has to be missing for the period to count: the peer
+ * received less than one video packet in this many of those that were sent.
+ * Not all of them - the last fragment of a frame is whatever is left over
+ * and can be small enough to get through a path the full sized ones do not.
+ */
+#define PICA_MEDIA_BLACKHOLE_RATIO 4
 
 /* transport of the media packets of a call, reported by call_media_transport_cb */
 #define PICA_CALL_TRANSPORT_C2C 0
@@ -271,7 +310,18 @@ struct PICA_media_channel
 	int dtls_seen;
 	time_t last_tx;
 
+	/* what the datagrams of this connection are sized for: the assumed
+	 * PICA_MEDIA_LINK_MTU, the MTU of the local network the peer turned out
+	 * to be on (media_local_link_mtu()), or less than either of them once
+	 * the path turns out not to carry that much
+	 * (PICA_media_peer_report()) */
+	unsigned int link_mtu;
 	unsigned int max_payload;
+
+	/* video packets sent since the peer's last report arrived, and the
+	 * number of its reports in a row that found none of them arriving */
+	unsigned int tx_video;
+	int blackhole_periods;
 
 	unsigned char read_buf[PICA_MEDIA_READBUFSIZE];
 	unsigned int read_pos;
@@ -338,6 +388,16 @@ void PICA_media_rx_packet(struct PICA_c2c *c2c, int video, uint16_t seq_num,
  * \return 1 if r has been filled in and is to be sent
  */
 int PICA_media_rx_report(struct PICA_c2c *c2c, struct PICA_call_reception_report *r);
+
+/**
+ * The other direction: what one of the peer's 0x79 reports says about the
+ * media sent to it. A report that says the audio arrived while the video did
+ * not is the one thing an MTU too large for the path looks like from this
+ * side, the audio packets being small and the video ones datagram sized - so
+ * enough such reports in a row make the datagrams smaller, down to
+ * PICA_MEDIA_MIN_LINK_MTU. Never larger: nothing here searches upwards.
+ */
+void PICA_media_peer_report(struct PICA_c2c *c2c, const struct PICA_call_reception_report *r);
 
 /** Releases everything PICA_media_call_prepare() made. */
 void PICA_media_call_free(struct PICA_c2c *c2c);
