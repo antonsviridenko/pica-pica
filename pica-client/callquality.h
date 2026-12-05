@@ -22,6 +22,7 @@
 #include <QMetaType>
 #include <QSize>
 #include <QString>
+#include <QStringList>
 
 // What the call quality presets other than CallQualityCustom turn into: the
 // codec, hardware encoder, picture size, frame rate and bitrate a call starts
@@ -29,12 +30,13 @@
 // call.
 //
 // Nothing in here touches FFmpeg, a camera or the settings database. Its inputs
-// are what VideoDevice found out - the camera's sizes and rates, the hardware
-// encoders that work - so that the decisions can be tested on their own, see
+// are what VideoDevice and the settings found out - the camera's sizes and
+// rates, the hardware encoders that work - so that the decisions can be tested on their own, see
 // tests/test_callquality.
 
-// One hardware encoder that opened and encoded a frame on this machine, as
-// found by VideoDevice::ProbeHardwareEncoders().
+// One hardware encoder FFmpeg has for a call codec - see
+// VideoDevice::HardwareEncodersBuiltIn() - and, handed to callPlanVideo(), one
+// a preset may use.
 struct CallHardwareEncoder
 {
 	// FFmpeg codec name, one of kCallVideoCodecs.
@@ -108,11 +110,22 @@ QList<QSize> callVideoSizeLadder(const QSize &top);
 // What a call made with `preset` sends. camera is what the camera offers,
 // empty when it could not be asked; peerLimit the recommended resolution of
 // the peer's 0x70/0x71, a dimension of 0 being unlimited; hardware the
-// encoders that work here, in the order VideoDevice would try them.
+// encoders it may use, see callUsableHardwareEncoders().
 //
 // Not for CallQualityCustom, whose settings are used as they are.
 CallVideoPlan callPlanVideo(CallQualityPreset preset, const QList<CallCameraSize> &camera,
                             const QSize &peerLimit, const QList<CallHardwareEncoder> &hardware);
+
+// The hardware encoders a preset may use, out of the ones this build has:
+// those of an acceleration the user left enabled on the "Video Devices" tab
+// that the probe on the "Presets" tab found working - `working` names them.
+// An acceleration enabled with none of its encoders known to work, because
+// the probe failed or never ran and the user ticked it anyway, gets its H.264
+// encoder, the one a GPU is likeliest to have; a call falls back to the CPU if
+// it does not open. Encoders known to work come first.
+QList<CallHardwareEncoder> callUsableHardwareEncoders(const QList<CallHardwareEncoder> &builtIn,
+                                                     const QStringList &working,
+                                                     int accelerationFlags);
 
 // The audio codec and bitrate a call is made with: the stored ones for
 // CallQualityCustom, the preset's otherwise.

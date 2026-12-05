@@ -106,7 +106,8 @@ extern const int kIncomingVideoLimitSizeCount;
 // picture size, frame rate and hardware encoder a call is made with. All but
 // CallQualityCustom work these out when the call starts, from what the camera
 // offers, what the peer asked for in its 0x70/0x71 and which hardware encoders
-// turn out to work on this machine - see callquality.h.
+// may be used - enabled on the "Video Devices" tab and, as far as is known,
+// working on this machine, see HardwareEncoderProbe and callquality.h.
 enum CallQualityPreset
 {
 	// The largest picture and frame rate there is, at the bitrate it needs.
@@ -121,6 +122,19 @@ enum CallQualityPreset
 	// The codec, bitrate, picture size, frame rate and acceleration settings
 	// of the "Call Settings" and "Video Devices" tabs, as they are.
 	CallQualityCustom
+};
+
+// What the probe on the "Presets" tab found out about one hardware encoder,
+// kept as "call.<encoder>_probe_success" - "call.h264_vaapi_probe_success".
+// The record is written as failed before the probe runs and only turned into
+// a success once the encoder has opened and encoded a frame, so a driver that
+// takes the program down with it leaves a failure behind and is not probed
+// again by itself - only when the user asks for it.
+enum HardwareEncoderProbe
+{
+	HardwareEncoderNotProbed,
+	HardwareEncoderFailed,
+	HardwareEncoderWorks
 };
 
 struct CallSettings
@@ -165,6 +179,11 @@ struct CallSettings
 	// settings database - not from a capture or playback loop, see
 	// AudioDevice::SetLinuxDriverName() for why.
 	static CallSettings load();
+
+	// The probe record of one hardware encoder, by FFmpeg encoder name. The
+	// same threading rule as load().
+	static HardwareEncoderProbe loadHardwareEncoderProbe(const QString &encoder);
+	static void storeHardwareEncoderProbe(const QString &encoder, bool works);
 };
 
 // The rate a given audio codec is captured and encoded at, and announced at in

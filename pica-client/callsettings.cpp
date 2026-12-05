@@ -243,3 +243,26 @@ CallSettings CallSettings::load()
 
 	return cs;
 }
+
+static QString hardwareEncoderProbeKey(const QString &encoder)
+{
+	return QString("call.%1_probe_success").arg(encoder);
+}
+
+HardwareEncoderProbe CallSettings::loadHardwareEncoderProbe(const QString &encoder)
+{
+	Settings st(config_dbname);
+	const QVariant value = st.loadValue(hardwareEncoderProbeKey(encoder), QVariant());
+
+	if (value.isNull())
+		return HardwareEncoderNotProbed;
+
+	return value.toBool() ? HardwareEncoderWorks : HardwareEncoderFailed;
+}
+
+void CallSettings::storeHardwareEncoderProbe(const QString &encoder, bool works)
+{
+	Settings st(config_dbname);
+
+	st.storeValue(hardwareEncoderProbeKey(encoder), works ? "1" : "0");
+}

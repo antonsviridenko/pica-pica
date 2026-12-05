@@ -92,12 +92,6 @@ AudioVideoCallController::AudioVideoCallController(QObject *parent)
 	connect(cam, SIGNAL(streamChanged(QString,int,int)), this, SLOT(video_stream_changed(QString,int,int)));
 	cam_thread.start();
 
-	// The presets choose among the hardware encoders that work, which takes
-	// opening each of them to find out. Done now, on the camera's thread,
-	// rather than holding up the first call's video.
-	if (CallSettings::load().qualityPreset != CallQualityCustom)
-		QMetaObject::invokeMethod(cam, "probeHardwareEncoders", Qt::QueuedConnection);
-
 	remotevideo = new VideoDevice();
 	remotevideo->moveToThread(&remotevideo_thread);
 	remotevideo_thread.start();
@@ -337,7 +331,9 @@ void AudioVideoCallController::startVideoPipeline()
 	// Anything but Custom replaces most of what configureCapture() was just
 	// given, within that limit - see VideoDevice::setQualityPreset().
 	QMetaObject::invokeMethod(cam, "setQualityPreset", Qt::QueuedConnection,
-	                           Q_ARG(int, (int)cs.qualityPreset));
+	                           Q_ARG(int, (int)cs.qualityPreset),
+	                           Q_ARG(QStringList, VideoDevice::HardwareEncoderNames(
+	                                 VideoDevice::PresetHardwareEncoders(cs.videoEncodingAcceleration))));
 	QMetaObject::invokeMethod(cam, "Capture", Qt::QueuedConnection);
 
 	// remotevideo is configured lazily, once the peer's own 0x75 (see

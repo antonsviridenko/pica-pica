@@ -198,11 +198,13 @@ public:
 	// A CallQualityPreset. For any but CallQualityCustom, Capture() puts the
 	// preset's plan in place of the codec, bitrate, size, frame rate and
 	// acceleration given to configureCapture() - worked out from what the
-	// camera offers, the limit above and the hardware encoders that work, see
+	// camera offers, the limit above and hardwareEncoders, see
 	// callPlanVideo() - and never forwards the camera's own stream, which
-	// would leave nothing to plan. Queued after configureCapture(), which
-	// resets it to CallQualityCustom.
-	Q_INVOKABLE void setQualityPreset(int preset);
+	// would leave nothing to plan. hardwareEncoders are the FFmpeg names of
+	// the GPU encoders the preset may use, most preferred first, as
+	// PresetHardwareEncoders() gives them. Queued after configureCapture(),
+	// which resets it to CallQualityCustom.
+	Q_INVOKABLE void setQualityPreset(int preset, QStringList hardwareEncoders);
 
 	// One 0x79 report from the peer of the call, for CallQualityAdaptive to
 	// follow - see CallRateController. Ignored with any other preset. Safe to
@@ -210,11 +212,12 @@ public:
 	// same reason enqueueFrame() is.
 	void reportReception(const CallReceptionReport &report);
 
-	// Runs ProbeHardwareEncoders() on this device's thread and emits
-	// hardwareEncodersProbed() when it is done. For a caller on a thread that
-	// must not block, or that Media Foundation will not work on - a Windows
-	// GUI thread is in COM's single-threaded apartment.
-	Q_INVOKABLE void probeHardwareEncoders();
+	// Runs ProbeHardwareEncoder() for each of `encoders` on this device's
+	// thread, emitting hardwareEncoderProbed() after each and
+	// hardwareEncodersProbed() at the end. For a caller on a thread that must
+	// not block, or that Media Foundation will not work on - a Windows GUI
+	// thread is in COM's single-threaded apartment.
+	Q_INVOKABLE void probeHardwareEncoders(QStringList encoders);
 
 	// Allows Capture()/Play() to run for the call this pair of ids names,
 	// until Close() - the same arrangement as AudioDevice::openSession(). To
@@ -374,6 +377,7 @@ signals:
 	void streamChanged(QString codec, int width, int height);
 
 	// See probeHardwareEncoders().
+	void hardwareEncoderProbed(QString encoder, bool works);
 	void hardwareEncodersProbed();
 
 public:
@@ -405,16 +409,26 @@ public:
 	// what the settings dialog needs to know before offering it.
 	static bool AccelerationBuiltIn(VideoAcceleration acceleration, bool encoding);
 
-	// The hardware encoders that work on this machine: each one FFmpeg has
-	// for a call codec, through each acceleration this build offers, that
-	// opens on this machine's GPU and encodes a frame. In the order Capture()
-	// tries them. Found out once per run - opening an encoder takes up to a
-	// fraction of a second - and blocks until then, so call it from a thread
-	// that may wait. Thread-safe.
-	static QList<CallHardwareEncoder> ProbeHardwareEncoders();
+	// Every hardware encoder FFmpeg has for a call codec, through each
+	// acceleration this build offers, in the order Capture() tries them.
+	// Whether this machine's GPU can use one is for ProbeHardwareEncoder().
+	static QList<CallHardwareEncoder> HardwareEncodersBuiltIn();
 
-	// The same, without waiting: false while the probe has not run yet.
-	static bool HardwareEncodersProbed(QList<CallHardwareEncoder> *encoders);
+	// Whether one of those, by FFmpeg encoder name, opens on this machine's GPU
+	// and encodes a frame. Takes up to a fraction of a second, and a broken
+	// driver can crash the program instead of answering - which is why the
+	// settings dialog runs it only after a countdown that can be cancelled, and
+	// records each one as failed before running it, see HardwareEncoderProbe.
+	static bool ProbeHardwareEncoder(const QString &encoder);
+
+	// The hardware encoders a preset may use with the given VideoAcceleration
+	// flags enabled, going by the stored probe records - see
+	// callUsableHardwareEncoders(). Reads the settings database, so the same
+	// threading rule as CallSettings::load().
+	static QList<CallHardwareEncoder> PresetHardwareEncoders(int encodingAcceleration);
+
+	// Their FFmpeg names, as setQualityPreset() takes them.
+	static QStringList HardwareEncoderNames(const QList<CallHardwareEncoder> &encoders);
 
 	// The sizes and rates of CaptureFormats() as the call quality planning
 	// takes them.
@@ -433,6 +447,7 @@ private:
 	bool m_preferCompressed;
 	// see setQualityPreset()
 	int m_preset;
+	QList<CallHardwareEncoder> m_hardwareEncoders;
 	// What Capture() made of a preset; m_planned is false for
 	// CallQualityCustom, which encodes at m_width x m_height.
 	CallVideoPlan m_plan;

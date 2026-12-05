@@ -55,6 +55,13 @@ public:
 	// without the dialog changing size at all.
 	bool eventFilter(QObject *watched, QEvent *event) override;
 
+	// Held off while the hardware encoder probe runs, see hwProbeCloseRequested.
+	void reject() override;
+
+protected:
+	// Offers the hardware encoder probe if the dialog opens on the Presets tab.
+	void showEvent(QShowEvent *event) override;
+
 signals:
 
 public slots:
@@ -105,8 +112,35 @@ private:
 	// camera, and which hardware encoders work. Null until built, which is
 	// after the camera lists that refresh it.
 	QLabel *lbQualitySummary;
-	// The hardware encoder probe has been asked of testCam's thread.
-	bool hwProbeRequested;
+
+	QTabWidget *tabWidget;
+	QWidget *presetsTab;
+
+	// The hardware encoder probe, run on testCam's thread from the button in
+	// "Call quality" - see HardwareEncoderProbe for why it is not simply run.
+	// Encoders that were never probed are probed after a countdown the first
+	// time the Presets tab is shown; the button cancels the countdown, and
+	// otherwise probes every encoder again.
+	enum HwProbeState { HwProbeIdle, HwProbeCountdown, HwProbeRunning };
+	QPushButton *btHwProbe;
+	QTimer *hwProbeTimer;
+	HwProbeState hwProbeState;
+	int hwProbeSecondsLeft;
+	// The countdown has been offered on this opening of the dialog. Only
+	// once, so that a cancelled one stays cancelled until the next opening.
+	bool hwProbeOffered;
+	// VideoAcceleration flags of the encoders being probed: the encoding
+	// checkboxes of these follow the result.
+	int hwProbeAccelerations;
+	// The dialog was closed while probing; it closes once the probe is done,
+	// so that a successful one gets recorded.
+	bool hwProbeCloseRequested;
+	void offerHardwareProbe();
+	void startHardwareProbe(bool unprobedOnly);
+	void updateHardwareProbeButton();
+	// The encoding checkbox of one acceleration; null for one this build has
+	// none for.
+	QCheckBox *encodingCheckBox(VideoAcceleration acceleration) const;
 	// Say on the tabs the custom settings live on that a preset is deciding
 	// them instead.
 	QLabel *lbCallPresetHint;
@@ -381,6 +415,9 @@ private slots:
 	// choose - see audioBitrateKbps.
 	void callAudioCodecChanged();
 	void callQualityChanged();
+	void hardwareProbeClicked();
+	void hardwareProbeTick();
+	void hardwareEncoderProbed(QString encoder, bool works);
 	void hardwareEncodersProbed();
 	// Device names are driver specific, so all three lists have to be filled
 	// again when the driver changes. Only ever connected on Linux.
