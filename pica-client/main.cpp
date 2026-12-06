@@ -575,6 +575,12 @@ int main(int argc, char *argv[])
 	// menu, which Qt 6 leaves empty for a QMainWindow - the action bar shows,
 	// with no menu in it - while Qt 5 used to fill it.
 	QCoreApplication::setAttribute(Qt::AA_DontUseNativeMenuBar);
+
+	// A long press becomes a right click, so that context menus - which
+	// widgets open only on a right click or the Menu key - can be opened
+	// with a finger. Without it Qt uses long presses only for the selection
+	// handles in text fields.
+	qputenv("QT_ANDROID_ENABLE_RIGHT_MOUSE_FROM_LONG_PRESS", "1");
 #endif
 
 	QApplication a(argc, argv);
