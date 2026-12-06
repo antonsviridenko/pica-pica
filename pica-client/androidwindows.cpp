@@ -18,6 +18,7 @@
 
 #include <QApplication>
 #include <QEvent>
+#include <QKeyEvent>
 #include <QList>
 #include <QMessageBox>
 #include <QPointer>
@@ -42,6 +43,24 @@ public:
 protected:
 	bool eventFilter(QObject *watched, QEvent *event) override
 	{
+		if ((event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease)
+		    && static_cast<QKeyEvent *>(event)->key() == Qt::Key_Back
+		    && watched->isWidgetType() && static_cast<QWidget *>(watched)->isWindow())
+		{
+			// Reaching the window itself, the Back key was not taken by any
+			// widget in it
+			QWidget *window = static_cast<QWidget *>(watched);
+
+			if (closesOnBack(window))
+			{
+				if (event->type() == QEvent::KeyRelease)
+					closeLater(window);
+
+				event->accept();
+				return true;
+			}
+		}
+
 		if ((event->type() == QEvent::Show || event->type() == QEvent::Hide) && watched->isWidgetType())
 		{
 			QWidget *widget = static_cast<QWidget *>(watched);
@@ -141,6 +160,40 @@ private:
 
 		if (!window->isVisible() || window != shown_.last()->windowHandle())
 			activateTopWindowLater();
+	}
+
+	// Qt's Android plugin answers a Back key nothing took by moving the whole
+	// app to the background - also from a chat window or a dialog, where on
+	// Android Back goes back to the window under it. So Back closes the
+	// window instead, as its close button would on a desktop - a dialog is
+	// cancelled - unless it is the window at the bottom, the main window or
+	// the accounts window: leaving the app from there is what Back should
+	// do.
+	//
+	// The call window is not closed either: that hangs up, and Back is too
+	// easily pressed by mistake to end a call with. The app goes to the
+	// background with the call going on, as from the main window.
+	bool closesOnBack(QWidget *window)
+	{
+		shown_.removeAll(nullptr);
+
+		const Qt::WindowType type = window->windowType();
+
+		return (type == Qt::Window || type == Qt::Dialog)
+		       && shown_.contains(window) && shown_.first() != window
+		       && !window->inherits("CallWindow");
+	}
+
+	// After the key event: closing a window - deleting it, for a chat window
+	// - from inside its own key event delivery is asking for trouble
+	void closeLater(QWidget *window)
+	{
+		QPointer<QWidget> guarded(window);
+
+		QTimer::singleShot(0, this, [guarded]() {
+			if (guarded)
+				guarded->close();
+		});
 	}
 
 	void activateTopWindowLater()
