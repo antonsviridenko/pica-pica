@@ -36,6 +36,9 @@ signals:
 	void send_pressed();
 private:
 	void keyPressEvent(QKeyEvent *e);
+#ifdef Q_OS_ANDROID
+	void inputMethodEvent(QInputMethodEvent *e);
+#endif
 
 };
 
