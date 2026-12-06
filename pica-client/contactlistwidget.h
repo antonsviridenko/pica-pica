@@ -82,6 +82,9 @@ private slots:
 	void show_blacklist(bool checked);
 	void move_to_blacklist();
 	void remove_from_blacklist();
+	// Enables the actions on one contact - the ones on the main window's
+	// toolbar - only while a contact is selected
+	void update_contact_actions();
 
 	//void debug_onmsginput(QString msg, ChatWindow *sender_window);//debug remove after debug
 };

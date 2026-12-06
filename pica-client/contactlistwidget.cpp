@@ -74,9 +74,19 @@ ContactListWidget::ContactListWidget(QWidget *parent) :
 	removefromblacklistAct = new QAction(tr("&Remove From Blacklist"), this);
 	connect(removefromblacklistAct, SIGNAL(triggered()), this, SLOT(remove_from_blacklist()));
 
+	// What the buttons of the main window's contact toolbar show instead of
+	// the text
+	startchatAct->setIconText("💬");
+	startcallAct->setIconText("📞");
+	sendfileAct->setIconText("📤");
+	delcontactAct->setIconText("➖");
+
 	connect(this, SIGNAL(itemDoubleClicked(QListWidgetItem*)), this, SLOT(start_chat()));
+	connect(this, SIGNAL(itemSelectionChanged()), this, SLOT(update_contact_actions()));
+	connect(this, SIGNAL(currentItemChanged(QListWidgetItem*, QListWidgetItem*)), this, SLOT(update_contact_actions()));
 
 	setContactsStorage(new Contacts(config_dbname, Accounts::GetCurrentAccount().id));
+	update_contact_actions();
 }
 
 ContactListWidget::~ContactListWidget()
@@ -239,6 +249,19 @@ void ContactListWidget::add_contact_id(const QByteArray &user_id)
 Contacts::ContactRecord ContactListWidget::currentRecord() const
 {
 	return wgitem_to_recs.value(currentItem());
+}
+
+void ContactListWidget::update_contact_actions()
+{
+	// The actions work on the current item, but only a selected one counts:
+	// Ctrl+click can unselect it while it stays current
+	const bool contact_selected = currentItem() && currentItem()->isSelected()
+	                              && wgitem_to_recs.contains(currentItem());
+
+	delcontactAct->setEnabled(contact_selected);
+	startchatAct->setEnabled(contact_selected);
+	startcallAct->setEnabled(contact_selected);
+	sendfileAct->setEnabled(contact_selected);
 }
 
 void ContactListWidget::del_contact()

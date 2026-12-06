@@ -22,6 +22,8 @@
 #include "ui_mainwindow.h"
 #include <QVBoxLayout>
 #include <QMessageBox>
+#include <QGraphicsOpacityEffect>
+#include <QToolButton>
 
 
 MainWindow::MainWindow(QWidget *parent) :
@@ -43,7 +45,10 @@ MainWindow::MainWindow(QWidget *parent) :
 	status->setMinimumHeight(36);
 	notifications->setMinimumHeight(48);
 
+	createContactToolBar();
+
 	layout->addWidget(contact_list, 8);
+	layout->addWidget(contact_tools);
 	layout->addWidget(bt_showhide_notifications, 0, Qt::AlignRight);
 	layout->addWidget(notifications, 1, Qt::AlignBottom);
 	layout->addWidget(status, 0, Qt::AlignBottom);
@@ -140,6 +145,41 @@ void MainWindow::createMenus()
 	helpMenu = menuBar()->addMenu(tr("&Help"));
 	helpMenu->addAction(action_center->AboutAct());
 
+}
+
+void MainWindow::createContactToolBar()
+{
+	// Buttons for the contact list's actions on the selected contact, showing
+	// the actions' emoji icon texts, big enough to be tapped with a finger
+	QAction *acts[] = {contact_list->startchatAct, contact_list->startcallAct,
+	                   contact_list->sendfileAct, contact_list->delcontactAct};
+
+	contact_tools = new QToolBar;
+	contact_tools->setToolButtonStyle(Qt::ToolButtonTextOnly);
+
+	QFont emoji_font = contact_tools->font();
+	emoji_font.setPixelSize(26);
+	contact_tools->setFont(emoji_font);
+
+	for (QAction *act : acts)
+	{
+		contact_tools->addAction(act);
+
+		QToolButton *button = qobject_cast<QToolButton*>(contact_tools->widgetForAction(act));
+		button->setFixedSize(48, 48);
+		// A toolbar makes its buttons flat, with a frame only under the mouse
+		button->setAutoRaise(false);
+
+		// A disabled button draws its text grey, but colour emoji keep their
+		// colours whatever the pen, so it is dimmed as a whole instead
+		QGraphicsOpacityEffect *dimmed = new QGraphicsOpacityEffect;
+		dimmed->setOpacity(0.3);
+		dimmed->setEnabled(!act->isEnabled());
+		button->setGraphicsEffect(dimmed);
+		connect(act, &QAction::changed, dimmed, [act, dimmed]() {
+			dimmed->setEnabled(!act->isEnabled());
+		});
+	}
 }
 
 void MainWindow::show_notifications()
