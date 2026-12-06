@@ -41,8 +41,6 @@ EXTRA_DIST = 	iniparser/LICENSE \
 			windows/installer32.nsi.in \
 			windows/installer64.nsi.in \
 			windows/mxe_ffmpeg_strip_excess_deps.patch \
-			windows/zxing-cpp.mk \
-			windows/zxing-cpp-test.cpp \
 			windows/mxe_qtbase_strip_excess_deps.patch \
 			windows/pica-client.exe.manifest.in \
 			windows/pica-client.nsi \

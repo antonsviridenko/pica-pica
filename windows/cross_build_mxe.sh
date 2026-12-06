@@ -24,14 +24,10 @@ set -o nounset
 set -o pipefail
 
 MXE_REPO_URL='https://github.com/mxe/mxe.git'
-MXE_COMMIT=${MXE_COMMIT:-a9135e50775889ef9448cf12b72da0ea25aa04c1}
+MXE_COMMIT=${MXE_COMMIT:-e1eebe11b5a6abeef2442386b06ab2376711ed60}
 MXE_TARGETS='i686-w64-mingw32.shared x86_64-w64-mingw32.shared'
 MXE_PACKAGES='cc qtbase ffmpeg openssl miniupnpc libevent sqlite webrtc-audio-processing zxing-cpp nsis'
 MXE_PATCHES='mxe_qtbase_strip_excess_deps.patch mxe_ffmpeg_strip_excess_deps.patch'
-# Package recipes MXE does not have (yet), kept in this directory and copied
-# into the MXE tree's src/ - the recipe and, where there is one, the test
-# program it compiles.
-MXE_EXTRA_RECIPES='zxing-cpp.mk zxing-cpp-test.cpp'
 
 windows_dir=$(cd "$(dirname "$0")" && pwd)
 mxe_dir=$windows_dir/mxe
@@ -144,32 +140,6 @@ This usually means the patch was changed after it had been applied. Run
 to see the details, then either resolve it by hand or run this script with
 MXE_FORCE_REAPPLY_PATCHES=1 to restore the patched MXE files from git and
 apply the patch again (the affected libraries will be rebuilt by MXE)."
-	done
-}
-
-# step 3b: copy our own package recipes into the MXE tree. They are new files
-# there, untracked by MXE's git, so they neither count as local modifications
-# for checkout_mxe_commit nor get in the way of the patches above. Copied on
-# every run so that a recipe changed here reaches the tree; MXE does not rebuild
-# a package that is already built because its recipe changed, though - remove
-# usr/<target>/installed/<package> for that.
-function copy_mxe_recipes {
-	local recipe
-
-	for recipe in $MXE_EXTRA_RECIPES
-	do
-		test -f "$windows_dir/$recipe" || die "recipe $windows_dir/$recipe not found"
-
-		if cmp -s "$windows_dir/$recipe" "$mxe_dir/src/$recipe"
-		then
-			echo "*** $recipe is already in place, skipping"
-			continue
-		fi
-
-		test -e "$mxe_dir/src/$recipe" && echo "*** WARNING: replacing $mxe_dir/src/$recipe, which differs from $windows_dir/$recipe" >&2
-
-		echo "*** copying $recipe into $mxe_dir/src"
-		cp "$windows_dir/$recipe" "$mxe_dir/src/$recipe"
 	done
 }
 
@@ -330,7 +300,6 @@ cd ..
 clone_mxe
 checkout_mxe_commit
 apply_mxe_patches
-copy_mxe_recipes
 build_mxe_packages
 
 cd "$mxe_dir"
