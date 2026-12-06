@@ -1602,8 +1602,7 @@ QString AudioDevice::PlatformDriverName(enum MediaDeviceStreamDirection dir)
 	// libavdevice has nothing for Android audio, and the platform's echo
 	// cancellation is only had by opening a stream as part of a voice call,
 	// so this goes the way of Windows and macOS: AAudio, through a native
-	// backend. Until that backend exists, NativeAudioBackend::create() finds
-	// none and a call reports the audio device as missing.
+	// backend.
 	return QStringLiteral("platform-aaudio");
 #elif defined(Q_OS_LINUX)
 	// Both directions come from the same setting. ALSA is the default because

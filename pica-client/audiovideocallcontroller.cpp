@@ -24,6 +24,11 @@
 #include <QByteArray>
 #include <QDebug>
 #include <QMetaObject>
+#ifdef Q_OS_ANDROID
+#include <QCoreApplication>
+#include <QPermissions>
+#include <QPointer>
+#endif
 
 
 AudioVideoCallController::AudioVideoCallController(QObject *parent)
@@ -535,11 +540,41 @@ void AudioVideoCallController::call_from(QByteArray peer_id, QSize recommended_r
 	playRingTone();
 }
 
+#ifdef Q_OS_ANDROID
+/* Android asks the user for the microphone at run time, and only the GUI
+   thread can ask - the audio thread that opens it cannot. Asked when "Call" or
+   "Answer" is pressed, so that the question comes up next to the button that
+   needs it. The call goes ahead whatever the answer: without a microphone the
+   capture side fails and says so, and the peer can still be heard.
+
+   The answer only goes back to slot if the window it was asked for is still
+   the current one: a call that ended while the question was up, and one that
+   came in after it, are not the user's answer to anything. */
+bool AudioVideoCallController::askForMicrophone(void (AudioVideoCallController::*slot)())
+{
+	QMicrophonePermission microphone;
+	if (qApp->checkPermission(microphone) != Qt::PermissionStatus::Undetermined)
+		return false;
+
+	QPointer<CallWindow> asked(callwindow);
+	qApp->requestPermission(microphone, this, [this, asked, slot](const QPermission &) {
+		if (asked && asked == callwindow)
+			(this->*slot)();
+	});
+	return true;
+}
+#endif
+
 void AudioVideoCallController::initiate_call()
 {
 	/* "Call" pressed again while the first press is still ringing */
 	if (m_state != CallIdle)
 		return;
+
+#ifdef Q_OS_ANDROID
+	if (askForMicrophone(&AudioVideoCallController::initiate_call))
+		return;
+#endif
 
 	m_state = CallDialing;
 	skynet->StartCall(m_peer_id, recommendedResolution());
@@ -551,6 +586,11 @@ void AudioVideoCallController::accept_call()
 {
 	if (m_state != CallRinging)
 		return;
+
+#ifdef Q_OS_ANDROID
+	if (askForMicrophone(&AudioVideoCallController::accept_call))
+		return;
+#endif
 
 	stopTones();
 	skynet->AcceptCall(m_peer_id, recommendedResolution());

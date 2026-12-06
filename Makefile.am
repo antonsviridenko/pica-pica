@@ -58,6 +58,7 @@ EXTRA_DIST = 	iniparser/LICENSE \
 			android/deployment-settings.json.in \
 			android/package/AndroidManifest.xml \
 			android/package/src/im/picapica/client/PicaActivity.java \
+			android/package/src/im/picapica/client/PicaAudio.java \
 			android/package/src/im/picapica/client/PicaNotifications.java \
 			pica-client/icons/icon_16x16.png \
 			pica-client/icons/icon_32x32.png \
@@ -207,6 +208,7 @@ pica-client/nativeaudio.cpp \
 pica-client/nativeaudio.h \
 pica-client/nativeaudio_wasapi.cpp \
 pica-client/nativeaudio_coreaudio.cpp \
+pica-client/nativeaudio_aaudio.cpp \
 pica-client/videodevice.cpp \
 pica-client/videodevice.h \
 pica-client/videoscaler.cpp \

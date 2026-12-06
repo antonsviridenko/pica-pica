@@ -188,6 +188,9 @@ AS_CASE([$host],
 		#asked for, rather than looked for and warned about
 		AS_IF([test "x$enable_pulse" = x], [enable_pulse=no])
 		AS_IF([test "x$enable_vaapi" = x], [enable_vaapi=no])
+		#the AAudio backend, the one way to the platform's echo
+		#cancellation there
+		PLATFORM_DEPS_LIBS="$PLATFORM_DEPS_LIBS -laaudio"
 		],
 	[*-linux-*],
 		[

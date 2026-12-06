@@ -45,6 +45,10 @@
 #include <QMessageBox>
 #include <QHostAddress>
 #include <memory>
+#ifdef Q_OS_ANDROID
+#include <QCoreApplication>
+#include <QPermissions>
+#endif
 
 // The device tests are not part of any call, but the devices only run for an
 // open call session (see MediaCallSession) - so each test is one, under a name
@@ -291,7 +295,9 @@ SettingsDialog::SettingsDialog(QWidget *parent) :
 
 // Audio Devices
 	audioDriver = nullptr;
-#ifdef Q_OS_LINUX
+	// Not on Android, which Qt counts as Linux too: it has neither, and
+	// always goes through AAudio - see AudioDevice::PlatformDriverName().
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
 	QLabel *lbAudioDriver = new QLabel(tr("Audio system"));
 
 	// ALSA is always there; PulseAudio is what a desktop session normally
@@ -336,6 +342,9 @@ SettingsDialog::SettingsDialog(QWidget *parent) :
 
 	audioTestStatus = new QLabel(this);
 	audioTestStatus->setAlignment(Qt::AlignCenter);
+	// Device errors can be long, and would otherwise widen the dialog past
+	// the screen, or be cut off where the screen decides the width
+	audioTestStatus->setWordWrap(true);
 
 	// Echo cancellation: removing the sound of the other person coming back
 	// out of the microphone, which is what makes them hear themselves when
@@ -375,10 +384,13 @@ SettingsDialog::SettingsDialog(QWidget *parent) :
 
 	ringTestStatus = new QLabel(this);
 	ringTestStatus->setAlignment(Qt::AlignCenter);
+	// Device errors can be long, and would otherwise widen the dialog past
+	// the screen, or be cut off where the screen decides the width
+	ringTestStatus->setWordWrap(true);
 
 	// The microphone test covers the capture and playback devices, so it sits
 	// with them, above the unrelated ring device below.
-#ifdef Q_OS_LINUX
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
 	audiodevlayout->addWidget(lbAudioDriver);
 	audiodevlayout->addWidget(audioDriver);
 #endif
@@ -968,6 +980,20 @@ void SettingsDialog::toggleAudioTest()
 		audioTestStatus->setText(tr("No microphone selected"));
 		return;
 	}
+
+#ifdef Q_OS_ANDROID
+	// See askForMicrophone() in audiovideocallcontroller.cpp. A denial shows
+	// up as the test failing to open the microphone, with the reason.
+	QMicrophonePermission microphone;
+	if (qApp->checkPermission(microphone) == Qt::PermissionStatus::Undetermined)
+	{
+		qApp->requestPermission(microphone, this, [this](const QPermission &) {
+			if (audioTestState == AudioTestIdle)
+				toggleAudioTest();
+		});
+		return;
+	}
+#endif
 
 	audioTestPackets.clear();
 	audioTestPlaybackPos = 0;

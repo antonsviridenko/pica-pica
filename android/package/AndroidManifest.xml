@@ -22,6 +22,10 @@
     <!-- calls -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- the audio mode and call routing, see PicaAudio.java; BLUETOOTH for
+         Bluetooth headsets before Android 12, which took them through SCO -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <!-- the connection status and new messages, see PicaNotifications.java -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
