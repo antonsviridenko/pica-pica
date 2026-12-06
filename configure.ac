@@ -191,6 +191,9 @@ AS_CASE([$host],
 		#the AAudio backend, the one way to the platform's echo
 		#cancellation there
 		PLATFORM_DEPS_LIBS="$PLATFORM_DEPS_LIBS -laaudio"
+		#the camera service, asked directly for what FFmpeg's
+		#android_camera demuxer cannot say about a camera
+		PLATFORM_DEPS_LIBS="$PLATFORM_DEPS_LIBS -lcamera2ndk"
 		],
 	[*-linux-*],
 		[

@@ -131,6 +131,7 @@ SettingsDialog::SettingsDialog(QWidget *parent) :
 	testDecoder = nullptr;
 	videoTestRunning = false;
 	videoTestGpuRendering = false;
+	videoTestFrameRate = 0.0;
 	videoCapturedFrames = 0;
 	videoDisplayedFrames = 0;
 	videoCaptureFps = 0.0;
@@ -552,6 +553,18 @@ SettingsDialog::SettingsDialog(QWidget *parent) :
 	gbHwAccel->setLayout(hwAccelLayout);
 #endif
 
+#ifdef Q_OS_ANDROID
+	// Whichever codec the device lists first, its hardware one where it has
+	// one. No tooltips: a touch screen has nowhere to show them.
+	cbMediaCodecEncoding = new QCheckBox(tr("Enable MediaCodec hardware encoding"), this);
+	cbMediaCodecDecoding = new QCheckBox(tr("Enable MediaCodec hardware decoding"), this);
+	offerAcceleration(cbMediaCodecEncoding, VideoAccelerationMediaCodec, true);
+	offerAcceleration(cbMediaCodecDecoding, VideoAccelerationMediaCodec, false);
+
+	// The camera service only ever hands over uncompressed pictures.
+	cbPreferCompressed->setVisible(false);
+#endif
+
 	btVideoTest = new QPushButton(tr("Test 📷"), this);
 	connect(btVideoTest, SIGNAL(clicked()), this, SLOT(toggleVideoTest()));
 
@@ -601,6 +614,10 @@ SettingsDialog::SettingsDialog(QWidget *parent) :
 #ifdef Q_OS_WIN
 	videodevLayout->addWidget(gbHwAccel);
 #endif
+#ifdef Q_OS_ANDROID
+	videodevLayout->addWidget(cbMediaCodecEncoding);
+	videodevLayout->addWidget(cbMediaCodecDecoding);
+#endif
 	videodevLayout->addWidget(btVideoTest);
 	// The preview takes the tab's spare height, where it used to go to a spacer
 	// at the bottom. Only one of the two preview widgets is ever visible and a
@@ -631,6 +648,23 @@ SettingsDialog::SettingsDialog(QWidget *parent) :
 	connect(testCam, SIGNAL(packetReady(QByteArray,bool)), this, SLOT(videoTestFragment(QByteArray,bool)));
 	connect(testCam, SIGNAL(errorOccurred(QString)), this, SLOT(videoTestError(QString)));
 	connect(testCam, SIGNAL(accelerationInUse(QString)), this, SLOT(videoTestPath(QString)));
+	// A phone turned during the test turns the picture, which is a new size -
+	// what a call would tell the peer about with another 0x75, see
+	// AudioVideoCallController::video_stream_changed(). Here the decoder is
+	// simply told directly.
+	connect(testCam, &VideoDevice::streamChanged, this, [this](QString codec, int width, int height) {
+		if (!videoTestRunning)
+			return;
+
+		bool vaapiRendering = false;
+#ifdef HAVE_VAAPI
+		vaapiRendering = cbVaapiRendering->isChecked() && !VaapiRenderWidget::renderingKnownBroken();
+#endif
+		// Direct, see VideoDevice: the decoder's thread is inside Play().
+		testDecoder->changePlayback(codec, width, height, selectedVideoDecodingAcceleration(),
+		                            vaapiRendering);
+		setVideoTestFormat(codec, width, height);
+	});
 	testCamThread.start();
 
 	testDecoder = new VideoDevice();
@@ -835,7 +869,7 @@ SettingsDialog::SettingsDialog(QWidget *parent) :
 
 	// Which GPU encoders a preset may use is up to these.
 	for (VideoAcceleration a : { VideoAccelerationVaapi, VideoAccelerationD3d12va,
-	                             VideoAccelerationMediaFoundation })
+	                             VideoAccelerationMediaFoundation, VideoAccelerationMediaCodec })
 	{
 		if (QCheckBox *cb = encodingCheckBox(a))
 			connect(cb, &QCheckBox::toggled, this, [this]() { updateCallQualitySummary(); });
@@ -982,7 +1016,7 @@ void SettingsDialog::toggleAudioTest()
 	}
 
 #ifdef Q_OS_ANDROID
-	// See askForMicrophone() in audiovideocallcontroller.cpp. A denial shows
+	// See askForPermissions() in audiovideocallcontroller.cpp. A denial shows
 	// up as the test failing to open the microphone, with the reason.
 	QMicrophonePermission microphone;
 	if (qApp->checkPermission(microphone) == Qt::PermissionStatus::Undetermined)
@@ -1216,6 +1250,20 @@ void SettingsDialog::toggleVideoTest()
 		return;
 	}
 
+#ifdef Q_OS_ANDROID
+	// As for the microphone test. A denial shows up as the test failing to
+	// open the camera, with the reason.
+	QCameraPermission camera;
+	if (qApp->checkPermission(camera) == Qt::PermissionStatus::Undetermined)
+	{
+		qApp->requestPermission(camera, this, [this](const QPermission &) {
+			if (!videoTestRunning)
+				toggleVideoTest();
+		});
+		return;
+	}
+#endif
+
 	testAssembler.reset();
 	testVideoSeq = 0;
 	videoTestRunning = true;
@@ -1277,10 +1325,8 @@ void SettingsDialog::videoTestCaptureStarted(QString codec, int width, int heigh
 	// same figure as the measured rate in the status line: this is what the
 	// camera agreed to, that is what actually arrived, and the two differing
 	// means something is dropping frames rather than never producing them.
-	videoTestFormat = frameRate > 0.0
-	                  ? tr("%1 %2x%3 @%4").arg(codec).arg(width).arg(height)
-	                    .arg(frameRate, 0, 'f', frameRate < 10.0 ? 1 : 0)
-	                  : tr("%1 %2x%3").arg(codec).arg(width).arg(height);
+	videoTestFrameRate = frameRate;
+	setVideoTestFormat(codec, width, height);
 	videoPreview->setText(tr("Capturing %1...").arg(videoTestFormat));
 
 	bool vaapiRendering = false;
@@ -1301,6 +1347,14 @@ void SettingsDialog::videoTestCaptureStarted(QString codec, int width, int heigh
 	QMetaObject::invokeMethod(testDecoder, "Play", Qt::QueuedConnection);
 }
 
+void SettingsDialog::setVideoTestFormat(const QString &codec, int width, int height)
+{
+	videoTestFormat = videoTestFrameRate > 0.0
+	                  ? tr("%1 %2x%3 @%4").arg(codec).arg(width).arg(height)
+	                    .arg(videoTestFrameRate, 0, 'f', videoTestFrameRate < 10.0 ? 1 : 0)
+	                  : tr("%1 %2x%3").arg(codec).arg(width).arg(height);
+}
+
 void SettingsDialog::videoTestPath(QString description)
 {
 	if (!videoTestRunning)
@@ -1308,6 +1362,11 @@ void SettingsDialog::videoTestPath(QString description)
 
 	// Capture and playback each report once; both lines are kept so the whole
 	// path is visible, since either end can quietly fall back to software.
+	// Playback reports again when the picture changes size, which is the same
+	// line again unless it fell back this time.
+	if (videoTestPathReport.split(QLatin1String(", ")).contains(description))
+		return;
+
 	if (!videoTestPathReport.isEmpty())
 		videoTestPathReport += QLatin1String(", ");
 	videoTestPathReport += description;
@@ -1790,6 +1849,10 @@ int SettingsDialog::selectedVideoEncodingAcceleration() const
 	if (cbMediaFoundationEncoding->isEnabled() && cbMediaFoundationEncoding->isChecked())
 		flags |= VideoAccelerationMediaFoundation;
 #endif
+#ifdef Q_OS_ANDROID
+	if (cbMediaCodecEncoding->isEnabled() && cbMediaCodecEncoding->isChecked())
+		flags |= VideoAccelerationMediaCodec;
+#endif
 
 	return flags;
 }
@@ -1811,6 +1874,10 @@ int SettingsDialog::selectedVideoDecodingAcceleration() const
 		flags |= VideoAccelerationD3d11va;
 	if (cbDxva2Decoding->isEnabled() && cbDxva2Decoding->isChecked())
 		flags |= VideoAccelerationDxva2;
+#endif
+#ifdef Q_OS_ANDROID
+	if (cbMediaCodecDecoding->isEnabled() && cbMediaCodecDecoding->isChecked())
+		flags |= VideoAccelerationMediaCodec;
 #endif
 
 	return flags;
@@ -1948,6 +2015,10 @@ QCheckBox *SettingsDialog::encodingCheckBox(VideoAcceleration acceleration) cons
 #ifdef Q_OS_WIN
 	case VideoAccelerationMediaFoundation:
 		return cbMediaFoundationEncoding;
+#endif
+#ifdef Q_OS_ANDROID
+	case VideoAccelerationMediaCodec:
+		return cbMediaCodecEncoding;
 #endif
 	default:
 		return nullptr;
@@ -2087,7 +2158,7 @@ void SettingsDialog::hardwareEncodersProbed()
 	// Each acceleration that was probed is enabled if any of its encoders
 	// works, and disabled otherwise - the user can still tick it.
 	for (VideoAcceleration a : { VideoAccelerationVaapi, VideoAccelerationD3d12va,
-	                             VideoAccelerationMediaFoundation })
+	                             VideoAccelerationMediaFoundation, VideoAccelerationMediaCodec })
 	{
 		QCheckBox *cb = encodingCheckBox(a);
 		bool works = false;
@@ -2687,6 +2758,10 @@ void SettingsDialog::loadSettings()
 	cbD3d11vaDecoding->setChecked(st.loadValue("video.d3d11va_decoding", 0).toBool());
 	cbDxva2Decoding->setChecked(st.loadValue("video.dxva2_decoding", 0).toBool());
 #endif
+#ifdef Q_OS_ANDROID
+	cbMediaCodecEncoding->setChecked(st.loadValue("video.mediacodec_encoding", 0).toBool());
+	cbMediaCodecDecoding->setChecked(st.loadValue("video.mediacodec_decoding", 0).toBool());
+#endif
 
 	QString audioCapDevVal = st.loadValue("audio.capture_device", "default").toString();
 	int audioCapDevItem = audioCaptureDev->findData(audioCapDevVal);
@@ -2820,6 +2895,10 @@ void SettingsDialog::storeSettings()
 	st.storeValue("video.mediafoundation_encoding", cbMediaFoundationEncoding->isChecked() ? "1" : "0");
 	st.storeValue("video.d3d11va_decoding", cbD3d11vaDecoding->isChecked() ? "1" : "0");
 	st.storeValue("video.dxva2_decoding", cbDxva2Decoding->isChecked() ? "1" : "0");
+#endif
+#ifdef Q_OS_ANDROID
+	st.storeValue("video.mediacodec_encoding", cbMediaCodecEncoding->isChecked() ? "1" : "0");
+	st.storeValue("video.mediacodec_decoding", cbMediaCodecDecoding->isChecked() ? "1" : "0");
 #endif
 	st.storeValue("audio.capture_device", audioCaptureDev->itemData(audioCaptureDev->currentIndex()).toString());
 	st.storeValue("audio.playback_device", audioPlaybackDev->itemData(audioPlaybackDev->currentIndex()).toString());

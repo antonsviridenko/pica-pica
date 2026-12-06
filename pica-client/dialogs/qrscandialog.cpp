@@ -28,6 +28,10 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QMetaObject>
+#ifdef Q_OS_ANDROID
+#include <QCoreApplication>
+#include <QPermissions>
+#endif
 
 // What the camera is asked for. 720p resolves the modules of a code shown on a
 // phone held at a comfortable distance, where 480p often does not, and is
@@ -211,6 +215,28 @@ void QrScanDialog::startCamera()
 
 	if (device.isEmpty())
 		return;
+
+#ifdef Q_OS_ANDROID
+	// Android asks the user for the camera at run time, and only the GUI
+	// thread can ask. Whatever the answer, it comes back here.
+	QCameraPermission camera;
+
+	switch (qApp->checkPermission(camera))
+	{
+	case Qt::PermissionStatus::Undetermined:
+		m_viewfinder->setMessage(tr("Waiting for permission to use the camera..."));
+		qApp->requestPermission(camera, this, [this](const QPermission &) { startCamera(); });
+		return;
+	case Qt::PermissionStatus::Denied:
+		// Said plainly rather than left to the camera failing to open, which
+		// only knows it as an error in an external library.
+		m_viewfinder->setMessage(tr("The app is not allowed to use the camera.\n\n"
+		                            "Allow it in the app's settings, then open this window again."));
+		return;
+	default:
+		break;
+	}
+#endif
 
 	m_sessionId = QString("QR code scan %1").arg(++m_sessionNumber).toUtf8();
 	m_cameraRunning = true;

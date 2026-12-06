@@ -36,7 +36,13 @@
 #include <objbase.h>
 #endif
 
-#ifdef Q_OS_LINUX
+// Android is a Linux to Qt too, but its cameras are not v4l2 devices an app
+// can open - they are reached through the camera service, see videoandroid.cpp.
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+#define PICA_V4L2
+#endif
+
+#ifdef PICA_V4L2
 #include <linux/videodev2.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
@@ -93,7 +99,24 @@ QList<MediaDeviceInfo> pica_enumerate_dshow_video();
 QStringList pica_dshow_compressed_formats(const QString &device);
 #endif
 
-#ifdef Q_OS_LINUX
+#ifdef Q_OS_ANDROID
+// Defined in videoandroid.cpp, for the same reason: the android_camera demuxer
+// takes a camera by its position in the camera service's list and can say
+// nothing else about it.
+QList<MediaDeviceInfo> pica_enumerate_android_cameras();
+QList<VideoCaptureFormat> pica_android_capture_formats(const QString &device);
+// The camera's position in that list, -1 for a camera that is not in it.
+int pica_android_camera_index(const QString &device);
+// How the camera's sensor is mounted: the clockwise turn that brings its
+// pictures upright on a phone held the natural way up, and whether it faces
+// the user. False for a camera that is not there.
+bool pica_android_camera_orientation(const QString &device, int *sensorOrientation, bool *front);
+// How far the screen is turned from the natural way up, in degrees counter-
+// clockwise - Display.getRotation(). Callable from any thread.
+int pica_android_display_rotation();
+#endif
+
+#ifdef PICA_V4L2
 // Compressed formats worth forwarding untouched, best first: HEVC gives the
 // most picture per byte, H.264 is the widely supported middle ground, and
 // MJPEG - every frame a standalone JPEG - costs far more bandwidth but still
@@ -117,14 +140,17 @@ static const struct
 // offers, on the GPU and in software. Several names per codec because FFmpeg
 // names its external library encoders after the library rather than after the
 // codec, and names a hardware one after the API that drives it - VAAPI where
-// there is libva, Direct3D 12 and Media Foundation on Windows. The id as well,
-// so that a build without the library named here can still fall back to
-// whatever other encoder it has for the same codec.
+// there is libva, Direct3D 12 and Media Foundation on Windows, MediaCodec on
+// Android. The id as well, so that a build without the library named here can
+// still fall back to whatever other encoder it has for the same codec.
 //
 // A null hardware name means that API has no encoder for the codec: neither
 // D3D12 Video nor FFmpeg's Media Foundation wrapper has VP9 encoding, so a call
 // set to VP9 encodes in software on Windows however the acceleration settings
 // stand.
+//
+// MediaCodec's decoders follow the same naming, "<codec>_mediacodec", and are
+// looked up by it in decode().
 static const struct
 {
 	const char *codec;
@@ -132,12 +158,13 @@ static const struct
 	const char *vaapiEncoder;
 	const char *d3d12vaEncoder;
 	const char *mediaFoundationEncoder;
+	const char *mediaCodecEncoder;
 	const char *swEncoder;
 } kVideoEncoders[] =
 {
-	{ "h264", AV_CODEC_ID_H264, "h264_vaapi", "h264_d3d12va", "h264_mf", "libx264"    },
-	{ "hevc", AV_CODEC_ID_HEVC, "hevc_vaapi", "hevc_d3d12va", "hevc_mf", "libx265"    },
-	{ "vp9",  AV_CODEC_ID_VP9,  "vp9_vaapi",  nullptr,        nullptr,   "libvpx-vp9" }
+	{ "h264", AV_CODEC_ID_H264, "h264_vaapi", "h264_d3d12va", "h264_mf", "h264_mediacodec", "libx264"    },
+	{ "hevc", AV_CODEC_ID_HEVC, "hevc_vaapi", "hevc_d3d12va", "hevc_mf", "hevc_mediacodec", "libx265"    },
+	{ "vp9",  AV_CODEC_ID_VP9,  "vp9_vaapi",  nullptr,        nullptr,   "vp9_mediacodec",  "libvpx-vp9" }
 };
 
 #ifdef Q_OS_WIN
@@ -258,7 +285,7 @@ static void applyLiveEncoderOptions(AVCodecContext *enc_ctx, const QString &enco
 QList<VideoCaptureFormat> pica_dshow_capture_formats(const QString &device);
 #endif
 
-#if defined(Q_OS_LINUX) || defined(Q_OS_WIN)
+#if defined(PICA_V4L2) || defined(Q_OS_WIN)
 // Frame rates worth offering out of a camera that reports a continuous range
 // rather than a list of what it supports. Such a camera will take anything in
 // between, so this is only a question of what to put in a dropdown.
@@ -327,7 +354,7 @@ QStringList VideoDevice::CompressedFormats(const QString &device)
 {
 	QStringList result;
 
-#ifdef Q_OS_LINUX
+#ifdef PICA_V4L2
 	int fd = ::open(device.toLatin1().constData(), O_RDWR | O_NONBLOCK);
 	if (fd < 0)
 		return result;
@@ -363,7 +390,7 @@ QStringList VideoDevice::CompressedFormats(const QString &device)
 	return result;
 }
 
-#ifdef Q_OS_LINUX
+#ifdef PICA_V4L2
 // Every picture size the camera offers in one pixel format.
 //
 // A camera answers this in one of two ways: a list of the sizes it has, or a
@@ -541,11 +568,306 @@ void pica_finish_capture_format(VideoCaptureFormat &entry)
 	entry.pixelFormats = ordered;
 }
 
+// One plane of pica_rotate_frame(), T being one pixel of the plane - a byte of
+// luma, or the two bytes of an interleaved chroma pair. In blocks, so that the
+// columns written for a quarter turn stay in the cache between rows.
+template <typename T>
+static void rotatePlane(const uint8_t *src, int srcStride, uint8_t *dst, int dstStride,
+                        int width, int height, int degrees)
+{
+	const int kBlock = 32;
+
+	for (int by = 0; by < height; by += kBlock)
+	{
+		for (int bx = 0; bx < width; bx += kBlock)
+		{
+			const int ey = qMin(by + kBlock, height);
+			const int ex = qMin(bx + kBlock, width);
+
+			for (int y = by; y < ey; y++)
+			{
+				const uint8_t *row = src + (ptrdiff_t)y * srcStride;
+
+				for (int x = bx; x < ex; x++)
+				{
+					int dx, dy;
+
+					if (degrees == 90)
+					{
+						dx = height - 1 - y;
+						dy = x;
+					}
+					else if (degrees == 180)
+					{
+						dx = width - 1 - x;
+						dy = height - 1 - y;
+					}
+					else
+					{
+						dx = y;
+						dy = width - 1 - x;
+					}
+
+					memcpy(dst + (ptrdiff_t)dy * dstStride + (ptrdiff_t)dx * sizeof(T),
+					       row + (ptrdiff_t)x * sizeof(T), sizeof(T));
+				}
+			}
+		}
+	}
+}
+
+bool pica_rotate_frame(const AVFrame *src, AVFrame *dst, int degrees)
+{
+	const AVPixFmtDescriptor *desc = av_pix_fmt_desc_get((AVPixelFormat)src->format);
+
+	if (degrees != 90 && degrees != 180 && degrees != 270)
+		return false;
+
+	// Formats that are planes of pixels of one size each: no bitstream, no
+	// palette, nothing in GPU memory.
+	if (!desc || (desc->flags & (AV_PIX_FMT_FLAG_HWACCEL | AV_PIX_FMT_FLAG_BITSTREAM | AV_PIX_FMT_FLAG_PAL)))
+		return false;
+
+	// A quarter turn swaps the subsampling's directions too, so 4:2:2 would
+	// come out as 4:4:0.
+	if (degrees != 180 && desc->log2_chroma_w != desc->log2_chroma_h)
+		return false;
+
+	const bool quarter = degrees != 180;
+
+	if (dst->format != src->format ||
+	    dst->width != (quarter ? src->height : src->width) ||
+	    dst->height != (quarter ? src->width : src->height))
+		return false;
+
+	const int planes = av_pix_fmt_count_planes((AVPixelFormat)src->format);
+	int step[4] = { 0, 0, 0, 0 };
+
+	// The size of one pixel on each plane: the step of the components on it,
+	// which has to be the same for all of them - a packed format, where luma
+	// and chroma share a plane at different steps, cannot be turned this way.
+	for (int c = 0; c < desc->nb_components; c++)
+	{
+		const AVComponentDescriptor &comp = desc->comp[c];
+
+		if (step[comp.plane] && step[comp.plane] != comp.step)
+			return false;
+
+		step[comp.plane] = comp.step;
+	}
+
+	for (int p = 0; p < planes; p++)
+	{
+		if (step[p] != 1 && step[p] != 2 && step[p] != 4)
+			return false;
+	}
+
+	for (int p = 0; p < planes; p++)
+	{
+		// Planes 1 and 2 of a YUV format are chroma, the rest full size.
+		const bool chroma = !(desc->flags & AV_PIX_FMT_FLAG_RGB) && (p == 1 || p == 2);
+		const int w = chroma ? AV_CEIL_RSHIFT(src->width, desc->log2_chroma_w) : src->width;
+		const int h = chroma ? AV_CEIL_RSHIFT(src->height, desc->log2_chroma_h) : src->height;
+
+		switch (step[p])
+		{
+		case 1:
+			rotatePlane<uint8_t>(src->data[p], src->linesize[p], dst->data[p], dst->linesize[p], w, h, degrees);
+			break;
+		case 2:
+			rotatePlane<uint16_t>(src->data[p], src->linesize[p], dst->data[p], dst->linesize[p], w, h, degrees);
+			break;
+		default:
+			rotatePlane<uint32_t>(src->data[p], src->linesize[p], dst->data[p], dst->linesize[p], w, h, degrees);
+			break;
+		}
+	}
+
+	return true;
+}
+
+VideoParameterSetRepeater::VideoParameterSetRepeater(const QString &codec)
+	: m_codec(codec == QLatin1String("h264") ? H264
+	          : codec == QLatin1String("hevc") ? Hevc
+	          : NoParameterSets)
+{
+}
+
+QByteArray VideoParameterSetRepeater::process(const QByteArray &frame, bool keyframe)
+{
+	if (m_codec == NoParameterSets)
+		return frame;
+
+	const uint8_t *d = (const uint8_t *)frame.constData();
+	const int size = frame.size();
+	QByteArray sets;
+
+	// Each NAL unit runs from its start code - 00 00 01, or 00 00 00 01 with
+	// the zero that makes it four bytes counted in - to the next one. The
+	// parameter sets are kept start codes and all, ready to go back in front
+	// of a frame as they are.
+	int begin = -1;
+	int header = -1;
+
+	for (int i = 0; i <= size; i++)
+	{
+		const bool startCode = i + 2 < size && d[i] == 0 && d[i + 1] == 0 && d[i + 2] == 1;
+
+		if (!startCode && i < size)
+			continue;
+
+		// The NAL unit that ends here.
+		if (header >= 0 && header < size)
+		{
+			const int end = (startCode && i > 0 && d[i - 1] == 0) ? i - 1 : i;
+			const int type = m_codec == H264 ? (d[header] & 0x1F) : ((d[header] >> 1) & 0x3F);
+			// SPS and PPS; VPS, SPS and PPS.
+			const bool isSet = m_codec == H264 ? (type == 7 || type == 8) : (type >= 32 && type <= 34);
+
+			if (isSet && end > begin)
+				sets.append(frame.constData() + begin, end - begin);
+		}
+
+		if (i >= size)
+			break;
+
+		begin = (i > 0 && d[i - 1] == 0) ? i - 1 : i;
+		header = i + 3;
+		i += 2;
+	}
+
+	if (!sets.isEmpty())
+	{
+		m_sets = sets;
+		return frame;
+	}
+
+	if (keyframe && !m_sets.isEmpty())
+		return m_sets + frame;
+
+	return frame;
+}
+
+// How often CameraOrientation asks again which way the screen is turned. A
+// phone turned in the middle of a call sends sideways pictures for up to this
+// long - and for the moment the screen itself takes to turn anyway.
+static const int kOrientationCheckMs = 500;
+
+// How far to turn the camera's pictures clockwise for them to go out upright.
+// Always none but on Android, where a phone's camera sensor is mounted sideways
+// and which way is up changes as the phone is turned.
+//
+// Upright as the screen is turned rather than as the phone is held: the two
+// differ only with rotation locked, and then the picture of the other side is
+// sideways on the screen just as much - so the two ends at least agree.
+//
+// Not mirrored for a front camera. What goes out is the picture as the camera
+// takes it, as the other side would see the user standing in front of them.
+class CameraOrientation
+{
+public:
+	explicit CameraOrientation(const QString &device)
+	{
+#ifdef Q_OS_ANDROID
+		m_sensor = 0;
+		m_front = false;
+		m_rotation = 0;
+		m_known = pica_android_camera_orientation(device, &m_sensor, &m_front);
+
+		if (m_known)
+			update();
+#else
+		Q_UNUSED(device)
+#endif
+	}
+
+	// 0, 90, 180 or 270.
+	int rotation()
+	{
+#ifdef Q_OS_ANDROID
+		if (m_known && m_checked.elapsed() >= kOrientationCheckMs)
+			update();
+
+		return m_rotation;
+#else
+		return 0;
+#endif
+	}
+
+private:
+#ifdef Q_OS_ANDROID
+	void update()
+	{
+		// The screen turned one way turns what a back camera sees the other
+		// way; a front camera looks out of the other side of the phone, which
+		// reverses that.
+		const int display = pica_android_display_rotation();
+
+		m_rotation = m_front ? (m_sensor + display) % 360 : (m_sensor - display + 360) % 360;
+		m_checked.start();
+	}
+
+	bool m_known;
+	int m_sensor;
+	bool m_front;
+	int m_rotation;
+	QElapsedTimer m_checked;
+#endif
+};
+
+// A size the camera's way round, as it goes to the encoder once turned.
+static QSize orientedSize(const QSize &size, int rotation)
+{
+	return rotation % 180 ? size.transposed() : size;
+}
+
+// Turns a camera frame by `rotation` into *rotated, made or remade to fit, and
+// returns the frame to carry on with: the turned one, or for no rotation - or
+// one pica_rotate_frame() cannot do, which is logged once - the camera's own.
+static const AVFrame *orientFrame(const AVFrame *frame, int rotation, AVFrame **rotated,
+                                  bool *loggedError)
+{
+	if (rotation == 0)
+		return frame;
+
+	const QSize size = orientedSize(QSize(frame->width, frame->height), rotation);
+
+	if (!*rotated || (*rotated)->format != frame->format ||
+	    (*rotated)->width != size.width() || (*rotated)->height != size.height())
+	{
+		av_frame_free(rotated);
+		*rotated = av_frame_alloc();
+
+		if (*rotated)
+		{
+			(*rotated)->format = frame->format;
+			(*rotated)->width = size.width();
+			(*rotated)->height = size.height();
+
+			if (av_frame_get_buffer(*rotated, 0) < 0)
+				av_frame_free(rotated);
+		}
+	}
+
+	if (*rotated && pica_rotate_frame(frame, *rotated, rotation))
+		return *rotated;
+
+	if (!*loggedError)
+	{
+		qWarning() << QString("Could not turn the camera's %1 frames by %2 degrees, sending them as they are")
+		              .arg(QLatin1String(av_get_pix_fmt_name((AVPixelFormat)frame->format)))
+		              .arg(rotation);
+		*loggedError = true;
+	}
+
+	return frame;
+}
+
 QList<VideoCaptureFormat> VideoDevice::CaptureFormats(const QString &device)
 {
 	QList<VideoCaptureFormat> result;
 
-#ifdef Q_OS_LINUX
+#ifdef PICA_V4L2
 	int fd = ::open(device.toLatin1().constData(), O_RDWR | O_NONBLOCK);
 	if (fd < 0)
 		return result;
@@ -626,6 +948,8 @@ QList<VideoCaptureFormat> VideoDevice::CaptureFormats(const QString &device)
 	std::sort(result.begin(), result.end(), captureFormatLessThan);
 #elif defined(Q_OS_WIN)
 	result = pica_dshow_capture_formats(device);
+#elif defined(Q_OS_ANDROID)
+	result = pica_android_capture_formats(device);
 #else
 	Q_UNUSED(device);
 #endif
@@ -1237,6 +1561,23 @@ static int openCamera(const AVInputFormat *ifmt, const QByteArray &url,
 	if (framerate > 0)
 		av_dict_set(&opts, "framerate", QString::number(framerate).toUtf8().constData(), 0);
 
+#ifdef Q_OS_ANDROID
+	// android_camera ignores the url and takes the camera by its position in
+	// the camera service's list instead, which is looked up afresh for every
+	// open: it moves when an external camera comes or goes.
+	const int cameraIndex = pica_android_camera_index(QString::fromUtf8(url));
+
+	if (cameraIndex < 0)
+	{
+		av_dict_free(&opts);
+		return AVERROR(ENODEV);
+	}
+
+	av_dict_set_int(&opts, "camera_index", cameraIndex, 0);
+
+	// It has no other format to give, and no input_format option.
+	Q_UNUSED(inputFormat)
+#else
 	if (!inputFormat.isEmpty())
 	{
 #ifdef Q_OS_WIN
@@ -1267,6 +1608,7 @@ static int openCamera(const AVInputFormat *ifmt, const QByteArray &url,
 		av_dict_set(&opts, "input_format", inputFormat.toUtf8().constData(), 0);
 #endif
 	}
+#endif
 
 #ifdef Q_OS_WIN
 	// The dshow demuxer calls CoInitialize(0) and CoUninitialize() once each
@@ -1460,6 +1802,12 @@ void VideoDevice::Capture()
 		// hardware trouble.
 		msg += tr(" - check that \"Let desktop apps access your camera\" is enabled in the "
 		          "Windows camera privacy settings, and that no other application is using it");
+#elif defined(Q_OS_ANDROID)
+		// The same goes for Android, where the demuxer reports a denied
+		// permission and a camera held by another app alike, as an error in
+		// an external library.
+		msg += tr(" - check that the app is allowed to use the camera, and that no other "
+		          "app is using it");
 #endif
 
 		qWarning() << msg;
@@ -1760,6 +2108,66 @@ static AVCodecContext *openMediaFoundationEncoder(const AVCodec *enc, int width,
 }
 #endif
 
+#ifdef Q_OS_ANDROID
+// Opens one of FFmpeg's MediaCodec encoders - through the NDK's AMediaCodec,
+// which FFmpeg uses when it has not been given a Java VM, as here. Input in
+// system memory, NV12 rather than YUV420P: every device's encoder takes NV12,
+// and some refuse planar. The frames are copied into the codec's own buffers,
+// so like Media Foundation there is no device and no surface pool.
+//
+// MediaCodec sends the parameter sets once, ahead of the first frame, and
+// FFmpeg passes them on that way - see VideoParameterSetRepeater for what
+// runTranscodeLoop() does about it.
+//
+// Returns the opened context, or null with the reason logged.
+static AVCodecContext *openMediaCodecEncoder(const AVCodec *enc, int width, int height,
+                                             AVRational frameRate, int64_t bitrate,
+                                             int gopSize)
+{
+	// Constant bitrate first, because a call has a fixed amount of network to
+	// fit into, and then whatever the encoder does by default - variable
+	// bitrate, as a rule. Not every device's encoder has constant bitrate, and
+	// one that has not refuses to be configured for it.
+	static const char * const kBitrateModes[] = { "cbr", nullptr };
+
+	for (unsigned int m = 0; m < sizeof(kBitrateModes) / sizeof(kBitrateModes[0]); m++)
+	{
+		AVCodecContext *enc_ctx = avcodec_alloc_context3(enc);
+
+		if (!enc_ctx)
+			return nullptr;
+
+		enc_ctx->width = width;
+		enc_ctx->height = height;
+		enc_ctx->pix_fmt = AV_PIX_FMT_NV12;
+		enc_ctx->time_base = kEncoderTimeBase;
+		enc_ctx->framerate = frameRate;
+		enc_ctx->bit_rate = bitrate;
+		// MediaCodec takes the keyframe interval in seconds; FFmpeg works it
+		// out from this and the frame rate.
+		enc_ctx->gop_size = gopSize;
+		enc_ctx->max_b_frames = 0;
+
+		if (kBitrateModes[m])
+			av_opt_set(enc_ctx->priv_data, "bitrate_mode", kBitrateModes[m], 0);
+
+		const int ret = avcodec_open2(enc_ctx, enc, nullptr);
+
+		if (ret >= 0)
+			return enc_ctx;
+
+		qWarning() << QString("The %1 encoder would not open with %2 (%3)")
+		              .arg(QLatin1String(enc->name),
+		                   kBitrateModes[m] ? QString("bitrate mode %1").arg(QLatin1String(kBitrateModes[m]))
+		                                    : QStringLiteral("its default bitrate mode"),
+		                   ff_errstr(ret));
+		avcodec_free_context(&enc_ctx);
+	}
+
+	return nullptr;
+}
+#endif
+
 // An opened video encoder, as openVideoEncoder() hands it back.
 struct VideoEncoderSession
 {
@@ -1784,10 +2192,10 @@ static void closeVideoEncoder(VideoEncoderSession *s)
 
 // Opens an encoder for the codec at kVideoEncoders[encIdx]: through the GPU
 // paths acceleration asks for, in the order VAAPI, Direct3D 12, Media
-// Foundation, and in software when none of them opens and allowSoftware is
-// set. Anything that goes wrong on the way to a GPU encoder - no such encoder
-// built into FFmpeg, no usable device, no surface pool, the encoder refusing
-// to open - is logged and only moves on to the next.
+// Foundation, MediaCodec, and in software when none of them opens and
+// allowSoftware is set. Anything that goes wrong on the way to a GPU encoder -
+// no such encoder built into FFmpeg, no usable device, no surface pool, the
+// encoder refusing to open - is logged and only moves on to the next.
 //
 // False with *error set when nothing opened.
 static bool openVideoEncoder(int encIdx, int acceleration, int width, int height,
@@ -1994,6 +2402,37 @@ static bool openVideoEncoder(int encIdx, int acceleration, int width, int height
 	}
 #endif
 
+#ifdef Q_OS_ANDROID
+	// Whichever encoder the device lists first for the codec, which is its
+	// hardware one where it has one - Android's own software encoders come
+	// last. Whether the device can encode the codec at all is only found out
+	// here: an encoder FFmpeg has is not one the device has.
+	if (!hardware && (acceleration & VideoAccelerationMediaCodec))
+	{
+		const char *encoderName = kVideoEncoders[encIdx].mediaCodecEncoder;
+
+		enc = encoderName ? avcodec_find_encoder_by_name(encoderName) : nullptr;
+
+		if (enc)
+		{
+			enc_ctx = openMediaCodecEncoder(enc, width, height, frameRate, bitrate, gopSize);
+			hardware = enc_ctx != nullptr;
+
+			if (!hardware)
+				qWarning() << QString("No MediaCodec encoder for %1 on this device, encoding in software")
+				              .arg(QLatin1String(kVideoEncoders[encIdx].codec));
+		}
+		else if (encoderName)
+		{
+			qWarning() << QString("FFmpeg has no %1 encoder, encoding in software")
+			              .arg(QLatin1String(encoderName));
+		}
+
+		if (!hardware)
+			enc = nullptr;
+	}
+#endif
+
 	if (hardware)
 	{
 		out->ctx = enc_ctx;
@@ -2010,8 +2449,22 @@ static bool openVideoEncoder(int encIdx, int acceleration, int width, int height
 	}
 
 	enc = avcodec_find_encoder_by_name(kVideoEncoders[encIdx].swEncoder);
-	if (!enc)
-		enc = avcodec_find_encoder(kVideoEncoders[encIdx].id);
+
+	// Any other software encoder for the codec. Not avcodec_find_encoder(),
+	// which takes whichever was registered first: without libx265 that is a
+	// hardware one for HEVC - MediaCodec's, in every Android build - which
+	// would then be opened as if it were software, and fail.
+	for (void *it = nullptr; !enc;)
+	{
+		const AVCodec *c = av_codec_iterate(&it);
+
+		if (!c)
+			break;
+
+		if (c->id == kVideoEncoders[encIdx].id && av_codec_is_encoder(c) &&
+		    !(c->capabilities & AV_CODEC_CAP_HARDWARE))
+			enc = c;
+	}
 	enc_ctx = enc ? avcodec_alloc_context3(enc) : nullptr;
 	if (!enc || !enc_ctx)
 	{
@@ -2138,7 +2591,8 @@ QList<CallHardwareEncoder> VideoDevice::HardwareEncodersBuiltIn()
 	// In the order openVideoEncoder() tries them.
 	static const VideoAcceleration kAccelerations[] =
 	{
-		VideoAccelerationVaapi, VideoAccelerationD3d12va, VideoAccelerationMediaFoundation
+		VideoAccelerationVaapi, VideoAccelerationD3d12va, VideoAccelerationMediaFoundation,
+		VideoAccelerationMediaCodec
 	};
 
 	QList<CallHardwareEncoder> encoders;
@@ -2161,10 +2615,16 @@ QList<CallHardwareEncoder> VideoDevice::HardwareEncodersBuiltIn()
 				name = kVideoEncoders[c].d3d12vaEncoder;
 #endif
 			}
-			else
+			else if (kAccelerations[a] == VideoAccelerationMediaFoundation)
 			{
 #ifdef Q_OS_WIN
 				name = kVideoEncoders[c].mediaFoundationEncoder;
+#endif
+			}
+			else
+			{
+#ifdef Q_OS_ANDROID
+				name = kVideoEncoders[c].mediaCodecEncoder;
 #endif
 			}
 
@@ -2198,26 +2658,43 @@ bool VideoDevice::ProbeHardwareEncoder(const QString &encoder)
 			continue;
 
 		// A common call size and rate: a GPU that cannot encode this is no
-		// use for a call either.
+		// use for a call either. On Android upright as well, since a phone is
+		// held that way more often than not and the picture turns with it -
+		// see CameraOrientation - and some MediaCodec encoders take a picture
+		// lying on its side and refuse the same one upright.
 		const AVRational frameRate = { 30, 1 };
-		VideoEncoderSession es;
-		QString error;
+		QList<QSize> sizes = { QSize(1280, 720) };
+#ifdef Q_OS_ANDROID
+		sizes << QSize(720, 1280);
+#endif
 
-		if (!openVideoEncoder(videoEncoderIndex(builtIn.at(i).codec), builtIn.at(i).acceleration,
-		                      1280, 720, frameRate, 2000000, 60, false, &es, &error))
+		for (const QSize &size : sizes)
 		{
-			qWarning() << QString("Probing %1: %2").arg(encoder, error);
-			return false;
+			VideoEncoderSession es;
+			QString error;
+
+			if (!openVideoEncoder(videoEncoderIndex(builtIn.at(i).codec), builtIn.at(i).acceleration,
+			                      size.width(), size.height(), frameRate, 2000000, 60, false,
+			                      &es, &error))
+			{
+				qWarning() << QString("Probing %1 at %2x%3: %4")
+				              .arg(encoder).arg(size.width()).arg(size.height()).arg(error);
+				return false;
+			}
+
+			const bool works = encoderWorks(es.ctx);
+
+			closeVideoEncoder(&es);
+
+			if (!works)
+			{
+				qWarning() << QString("Probing %1 at %2x%3: opened, but did not encode a frame")
+				              .arg(encoder).arg(size.width()).arg(size.height());
+				return false;
+			}
 		}
 
-		const bool works = encoderWorks(es.ctx);
-
-		if (!works)
-			qWarning() << QString("Probing %1: opened, but did not encode a frame").arg(encoder);
-
-		closeVideoEncoder(&es);
-
-		return works;
+		return true;
 	}
 
 	qWarning() << QString("Probing %1: not in this build").arg(encoder);
@@ -2378,6 +2855,9 @@ void VideoDevice::Preview()
 		// See Capture().
 		msg += tr(" - check that \"Let desktop apps access your camera\" is enabled in the "
 		          "Windows camera privacy settings, and that no other application is using it");
+#elif defined(Q_OS_ANDROID)
+		msg += tr(" - check that the app is allowed to use the camera, and that no other "
+		          "app is using it");
 #endif
 
 		qWarning() << msg;
@@ -2410,20 +2890,28 @@ void VideoDevice::Preview()
 		return;
 	}
 
+	// Upright, as a call sends them - a QR code reader copes with a code on
+	// its side, but the person aiming the phone at one does not.
+	CameraOrientation orientation(m_deviceName);
+	const QSize startedSize = orientedSize(QSize(in_st->codecpar->width, in_st->codecpar->height),
+	                                       orientation.rotation());
+
 	emit captureStarted(in_st->codecpar->codec_id == AV_CODEC_ID_RAWVIDEO
 	                    ? QString()
 	                    : QString::fromLatin1(avcodec_get_name(in_st->codecpar->codec_id)),
-	                    in_st->codecpar->width, in_st->codecpar->height,
+	                    startedSize.width(), startedSize.height(),
 	                    av_q2d(cameraFrameRate(in_st, m_frameRate)));
 
 	AVPacket *in_pkt = av_packet_alloc();
 	AVFrame *cam_frame = av_frame_alloc();
+	AVFrame *rot_frame = nullptr;
 	SwsContext *sws = nullptr;
 	// What sws was set up for; rebuilt should the camera's frames change.
 	int sws_width = 0;
 	int sws_height = 0;
 	int sws_format = AV_PIX_FMT_NONE;
 	bool loggedReadError = false;
+	bool loggedRotateError = false;
 
 	if (!in_pkt || !cam_frame)
 	{
@@ -2454,20 +2942,23 @@ void VideoDevice::Preview()
 
 		while (avcodec_receive_frame(dec_ctx, cam_frame) == 0)
 		{
-			if (!sws || cam_frame->width != sws_width || cam_frame->height != sws_height ||
-			    cam_frame->format != sws_format)
+			const AVFrame *source = orientFrame(cam_frame, orientation.rotation(), &rot_frame,
+			                                    &loggedRotateError);
+
+			if (!sws || source->width != sws_width || source->height != sws_height ||
+			    source->format != sws_format)
 			{
 				if (sws)
 					sws_freeContext(sws);
 
 				bool srcFullRange = false;
 				const AVPixelFormat srcFormat =
-				    swscaleSourceFormat((AVPixelFormat)cam_frame->format, &srcFullRange);
+				    swscaleSourceFormat((AVPixelFormat)source->format, &srcFullRange);
 
 				// AV_PIX_FMT_0RGB32 is laid out exactly as QImage::Format_RGB32,
 				// see decode().
-				sws = sws_getContext(cam_frame->width, cam_frame->height, srcFormat,
-				                     cam_frame->width, cam_frame->height, AV_PIX_FMT_0RGB32,
+				sws = sws_getContext(source->width, source->height, srcFormat,
+				                     source->width, source->height, AV_PIX_FMT_0RGB32,
 				                     SWS_BILINEAR, nullptr, nullptr, nullptr);
 
 				if (!sws)
@@ -2490,21 +2981,21 @@ void VideoDevice::Preview()
 					                         0, 1 << 16, 1 << 16);
 				}
 
-				sws_width = cam_frame->width;
-				sws_height = cam_frame->height;
-				sws_format = cam_frame->format;
+				sws_width = source->width;
+				sws_height = source->height;
+				sws_format = source->format;
 			}
 
 			// A new image per frame, for the same reason decode() makes one:
 			// it goes to another thread without being copied.
-			QImage img(cam_frame->width, cam_frame->height, QImage::Format_RGB32);
+			QImage img(source->width, source->height, QImage::Format_RGB32);
 
 			if (!img.isNull())
 			{
 				uint8_t *dst_data[4] = { img.bits(), nullptr, nullptr, nullptr };
 				int dst_linesize[4] = { (int)img.bytesPerLine(), 0, 0, 0 };
 
-				sws_scale(sws, cam_frame->data, cam_frame->linesize, 0, cam_frame->height,
+				sws_scale(sws, source->data, source->linesize, 0, source->height,
 				          dst_data, dst_linesize);
 
 				emit frameReady(img);
@@ -2516,6 +3007,7 @@ void VideoDevice::Preview()
 
 	if (sws)
 		sws_freeContext(sws);
+	av_frame_free(&rot_frame);
 	av_frame_free(&cam_frame);
 	av_packet_free(&in_pkt);
 	avcodec_free_context(&dec_ctx);
@@ -2616,10 +3108,17 @@ void VideoDevice::runTranscodeLoop(AVFormatContext *ifmt_ctx, AVStream *in_st)
 		return;
 	}
 
+	// Which way up the pictures go out, see CameraOrientation. encodeSize and
+	// every size the plan and the rate controller deal in stay the camera's
+	// own way round; only the encoder, and so the peer, gets them turned.
+	CameraOrientation orientation(m_deviceName);
+	int encoderRotation = orientation.rotation();
+
 	VideoEncoderSession encoder;
 	QString encoderError;
+	QSize encoderSize = orientedSize(encodeSize, encoderRotation);
 
-	if (!openVideoEncoder(encIdx, m_acceleration, encodeSize.width(), encodeSize.height(),
+	if (!openVideoEncoder(encIdx, m_acceleration, encoderSize.width(), encoderSize.height(),
 	                      frameRate, m_bitrate, gopSizeFor(frameRate), true, &encoder, &encoderError))
 	{
 		qWarning() << encoderError;
@@ -2657,6 +3156,24 @@ void VideoDevice::runTranscodeLoop(AVFormatContext *ifmt_ctx, AVStream *in_st)
 
 	emit captureStarted(codecName, encoder.ctx->width, encoder.ctx->height, av_q2d(frameRate));
 
+	// Every encoded frame goes out through here. MediaCodec's encoders are the
+	// ones that need their parameter sets repeated; the rest have been asked
+	// to repeat them themselves, and pass through unchanged.
+	VideoParameterSetRepeater parameterSets(codecName);
+	auto sendPacket = [this, &encoder, &parameterSets](const AVPacket *pkt) {
+		if (!encoder.name.endsWith(QLatin1String("_mediacodec")))
+		{
+			emitFragments(pkt->data, pkt->size);
+			return;
+		}
+
+		const QByteArray frame = parameterSets.process(
+		    QByteArray::fromRawData((const char *)pkt->data, pkt->size),
+		    (pkt->flags & AV_PKT_FLAG_KEY) != 0);
+
+		emitFragments((const unsigned char *)frame.constData(), frame.size());
+	};
+
 	AVFrame *enc_frame = allocEncoderFrame(encoder.ctx);
 	if (!enc_frame)
 	{
@@ -2692,12 +3209,19 @@ void VideoDevice::runTranscodeLoop(AVFormatContext *ifmt_ctx, AVStream *in_st)
 		rate.start(m_plan, 0);
 
 	SwsContext *sws = nullptr;
+	// What sws was set up for: the camera's frames, or the turned ones.
+	int sws_src_width = 0;
+	int sws_src_height = 0;
+	int sws_src_format = AV_PIX_FMT_NONE;
 	AVPacket *in_pkt = av_packet_alloc();
 	AVFrame *cam_frame = av_frame_alloc();
+	// The camera's frame turned upright, see orientFrame().
+	AVFrame *rot_frame = nullptr;
 	AVPacket *out_pkt = av_packet_alloc();
 	bool loggedReadError = false;
 	bool loggedScaleError = false;
 	bool loggedEncodeError = false;
+	bool loggedRotateError = false;
 
 	while (!stopRequested())
 	{
@@ -2799,6 +3323,20 @@ void VideoDevice::runTranscodeLoop(AVFormatContext *ifmt_ctx, AVStream *in_st)
 				}
 			}
 
+			// The phone has been turned. Half a turn only changes which way
+			// the frames are turned here; a quarter turn makes a landscape
+			// picture portrait or the other way round, which is a new size for
+			// the encoder and for the peer.
+			const int wantedRotation = orientation.rotation();
+
+			if (wantedRotation != encoderRotation)
+			{
+				if (wantedRotation % 180 == encoderRotation % 180)
+					encoderRotation = wantedRotation;
+				else
+					reopen = true;
+			}
+
 			// A failed reopen is not retried for every frame.
 			if (reopen && lastReopen != 0 && clock.elapsed() - lastReopen < 1000)
 				reopen = false;
@@ -2807,10 +3345,11 @@ void VideoDevice::runTranscodeLoop(AVFormatContext *ifmt_ctx, AVStream *in_st)
 			{
 				VideoEncoderSession next;
 				QString error;
+				const QSize nextSize = orientedSize(wantedSize, wantedRotation);
 
 				lastReopen = clock.elapsed();
 
-				if (openVideoEncoder(encIdx, m_acceleration, wantedSize.width(), wantedSize.height(),
+				if (openVideoEncoder(encIdx, m_acceleration, nextSize.width(), nextSize.height(),
 				                     wantedRate, wantedBitrate, gopSizeFor(wantedRate), true, &next, &error))
 				{
 					AVFrame *next_frame = allocEncoderFrame(next.ctx);
@@ -2823,7 +3362,7 @@ void VideoDevice::runTranscodeLoop(AVFormatContext *ifmt_ctx, AVStream *in_st)
 						{
 							while (avcodec_receive_packet(encoder.ctx, out_pkt) == 0)
 							{
-								emitFragments(out_pkt->data, out_pkt->size);
+								sendPacket(out_pkt);
 								av_packet_unref(out_pkt);
 							}
 						}
@@ -2843,11 +3382,14 @@ void VideoDevice::runTranscodeLoop(AVFormatContext *ifmt_ctx, AVStream *in_st)
 							sws = nullptr;
 						}
 
-						if (wantedSize != encodeSize)
+						if (wantedSize != encodeSize || nextSize != encoderSize)
 						{
 							encodeSize = wantedSize;
-							emit streamChanged(codecName, encodeSize.width(), encodeSize.height());
+							encoderSize = nextSize;
+							emit streamChanged(codecName, encoderSize.width(), encoderSize.height());
 						}
+
+						encoderRotation = wantedRotation;
 					}
 					else
 					{
@@ -2864,16 +3406,28 @@ void VideoDevice::runTranscodeLoop(AVFormatContext *ifmt_ctx, AVStream *in_st)
 
 			AVCodecContext *enc_ctx = encoder.ctx;
 
+			// Turned before scaling rather than after, so that the scaler can
+			// still write straight into the encoder's frame - turning after it
+			// would need a frame of its own to scale into, and one more copy.
+			const AVFrame *source = orientFrame(cam_frame, encoderRotation, &rot_frame, &loggedRotateError);
+
 			// Built lazily: the camera's actual frame format and size are
 			// only known once a frame has been decoded, and may differ from
 			// what was requested.
+			if (sws && (source->width != sws_src_width || source->height != sws_src_height ||
+			            source->format != sws_src_format))
+			{
+				sws_freeContext(sws);
+				sws = nullptr;
+			}
+
 			if (!sws)
 			{
 				bool srcFullRange = false;
 				const AVPixelFormat srcFormat =
-				    swscaleSourceFormat((AVPixelFormat)cam_frame->format, &srcFullRange);
+				    swscaleSourceFormat((AVPixelFormat)source->format, &srcFullRange);
 
-				sws = sws_getContext(cam_frame->width, cam_frame->height, srcFormat,
+				sws = sws_getContext(source->width, source->height, srcFormat,
 				                     enc_ctx->width, enc_ctx->height, (AVPixelFormat)enc_frame->format,
 				                     SWS_BILINEAR, nullptr, nullptr, nullptr);
 				if (!sws)
@@ -2886,6 +3440,10 @@ void VideoDevice::runTranscodeLoop(AVFormatContext *ifmt_ctx, AVStream *in_st)
 					av_frame_unref(cam_frame);
 					continue;
 				}
+
+				sws_src_width = source->width;
+				sws_src_height = source->height;
+				sws_src_format = source->format;
 
 				// The range the format name no longer carries. The encoder
 				// wants the studio range, so this is a real conversion and not
@@ -2906,7 +3464,7 @@ void VideoDevice::runTranscodeLoop(AVFormatContext *ifmt_ctx, AVStream *in_st)
 				continue;
 			}
 
-			sws_scale(sws, cam_frame->data, cam_frame->linesize, 0, cam_frame->height,
+			sws_scale(sws, source->data, source->linesize, 0, source->height,
 			          enc_frame->data, enc_frame->linesize);
 			av_frame_unref(cam_frame);
 
@@ -2954,14 +3512,15 @@ void VideoDevice::runTranscodeLoop(AVFormatContext *ifmt_ctx, AVStream *in_st)
 			int send_ret = avcodec_send_frame(enc_ctx, frame_to_encode);
 
 			// An encoder with an input queue of its own - Media Foundation's
-			// hardware ones are - can refuse a frame until the packets it has
-			// ready are taken. Take them and offer the frame again, rather than
-			// dropping it and reporting a failure that is not one.
+			// hardware ones and MediaCodec's are - can refuse a frame until the
+			// packets it has ready are taken. Take them and offer the frame
+			// again, rather than dropping it and reporting a failure that is
+			// not one.
 			if (send_ret == AVERROR(EAGAIN))
 			{
 				while (avcodec_receive_packet(enc_ctx, out_pkt) == 0)
 				{
-					emitFragments(out_pkt->data, out_pkt->size);
+					sendPacket(out_pkt);
 					av_packet_unref(out_pkt);
 				}
 
@@ -2983,7 +3542,7 @@ void VideoDevice::runTranscodeLoop(AVFormatContext *ifmt_ctx, AVStream *in_st)
 
 			while (avcodec_receive_packet(enc_ctx, out_pkt) == 0)
 			{
-				emitFragments(out_pkt->data, out_pkt->size);
+				sendPacket(out_pkt);
 				av_packet_unref(out_pkt);
 			}
 		}
@@ -2992,6 +3551,7 @@ void VideoDevice::runTranscodeLoop(AVFormatContext *ifmt_ctx, AVStream *in_st)
 	av_packet_free(&in_pkt);
 	av_packet_free(&out_pkt);
 	av_frame_free(&cam_frame);
+	av_frame_free(&rot_frame);
 	av_frame_free(&enc_frame);
 	if (sws) sws_freeContext(sws);
 	closeVideoEncoder(&encoder);
@@ -3097,7 +3657,58 @@ void VideoDevice::decode()
 	}
 #endif
 
-	if (!dec || !dec_ctx || avcodec_open2(dec_ctx, dec, nullptr) < 0)
+	// A decoder that is the hardware rather than one driving it: its frames
+	// arrive in system memory like a software decoder's, so they say nothing
+	// about where they were decoded.
+	bool hardwareDecoder = false;
+	bool decoderOpen = false;
+
+#ifdef Q_OS_ANDROID
+	// MediaCodec's decoders are codecs of their own to FFmpeg, found by name
+	// and opened in place of the usual one. Opening is where MediaCodec says
+	// whether the device has a decoder for the stream at all - a device need
+	// not have one for HEVC or VP9 - and one that will not open leaves the
+	// software decoder to it. Like the encoders, through the NDK's AMediaCodec.
+	if ((m_acceleration & VideoAccelerationMediaCodec) && dec_ctx)
+	{
+		const QByteArray name = m_codec.toLatin1() + "_mediacodec";
+		const AVCodec *mc = avcodec_find_decoder_by_name(name.constData());
+		AVCodecContext *mc_ctx = mc ? avcodec_alloc_context3(mc) : nullptr;
+
+		if (mc_ctx)
+		{
+			// MediaCodec is configured for a size before the first packet;
+			// the stream's own parameter sets can still change it after.
+			mc_ctx->width = m_width;
+			mc_ctx->height = m_height;
+
+			const int ret = avcodec_open2(mc_ctx, mc, nullptr);
+
+			if (ret >= 0)
+			{
+				avcodec_free_context(&dec_ctx);
+				dec = mc;
+				dec_ctx = mc_ctx;
+				hwDecoderName = "MediaCodec";
+				hardwareDecoder = true;
+				decoderOpen = true;
+			}
+			else
+			{
+				qWarning() << QString("No MediaCodec decoder for %1 on this device (%2), decoding in software")
+				              .arg(m_codec, ff_errstr(ret));
+				avcodec_free_context(&mc_ctx);
+			}
+		}
+		else if (!mc)
+		{
+			qWarning() << QString("FFmpeg has no %1 decoder, decoding in software")
+			              .arg(QLatin1String(name));
+		}
+	}
+#endif
+
+	if (!dec || !dec_ctx || (!decoderOpen && avcodec_open2(dec_ctx, dec, nullptr) < 0))
 	{
 		QString msg = QString("Unsupported call video codec: %1").arg(m_codec);
 		qWarning() << msg;
@@ -3154,9 +3765,17 @@ void VideoDevice::decode()
 		memcpy(in_pkt->data, frameData.constData(), frameData.size());
 
 		int ret = avcodec_send_packet(dec_ctx, in_pkt);
-		av_packet_free(&in_pkt);
-		if (ret < 0)
+
+		// A decoder with an input queue of its own - MediaCodec's are - holds
+		// on to a packet it has no room for yet, and refuses the next one until
+		// that has gone in. Taking the frames it has ready below makes the room,
+		// and this one goes in after them rather than being lost - which would
+		// cost every picture up to the next keyframe.
+		const bool sendAgain = ret == AVERROR(EAGAIN);
+
+		if (ret < 0 && !sendAgain)
 		{
+			av_packet_free(&in_pkt);
 			if (!loggedDecodeError)
 			{
 				qWarning() << QString("%1 decode failed: %2").arg(m_codec, ff_errstr(ret));
@@ -3164,6 +3783,9 @@ void VideoDevice::decode()
 			}
 			continue;
 		}
+
+		if (!sendAgain)
+			av_packet_free(&in_pkt);
 
 		while (avcodec_receive_frame(dec_ctx, dec_frame) == 0)
 		{
@@ -3174,7 +3796,7 @@ void VideoDevice::decode()
 
 			if (!reportedAcceleration)
 			{
-				emit accelerationInUse(decodedOnGpu && hwDecoderName
+				emit accelerationInUse((decodedOnGpu || hardwareDecoder) && hwDecoderName
 				                       ? QString("GPU decoding (%1)").arg(QLatin1String(hwDecoderName))
 				                       : QStringLiteral("CPU decoding"));
 				reportedAcceleration = true;
@@ -3308,6 +3930,19 @@ void VideoDevice::decode()
 			if (sw_frame) av_frame_free(&sw_frame);
 			av_frame_unref(dec_frame);
 		}
+
+		// Its frames come out with the next packet's.
+		if (sendAgain)
+		{
+			ret = avcodec_send_packet(dec_ctx, in_pkt);
+			av_packet_free(&in_pkt);
+
+			if (ret < 0 && !loggedDecodeError)
+			{
+				qWarning() << QString("%1 decode failed: %2").arg(m_codec, ff_errstr(ret));
+				loggedDecodeError = true;
+			}
+		}
 	}
 
 	av_frame_free(&dec_frame);
@@ -3332,7 +3967,11 @@ QList<MediaDeviceInfo> VideoDevice::Enumerate(enum MediaDeviceStreamDirection di
 
 	if (dir == PLAYBACK)
 		return result;
-#ifdef Q_OS_LINUX
+#ifdef Q_OS_ANDROID
+	Q_UNUSED(index)
+	result = pica_enumerate_android_cameras();
+#endif
+#ifdef PICA_V4L2
 	for (int i = 0; i < 64; i++)
 	{
 		QString device = QString(QLatin1String("/dev/video%1")).arg(i);
@@ -3411,8 +4050,22 @@ bool VideoDevice::AccelerationBuiltIn(VideoAcceleration acceleration, bool encod
 				name = kVideoEncoders[i].d3d12vaEncoder;
 			else if (acceleration == VideoAccelerationMediaFoundation)
 				name = kVideoEncoders[i].mediaFoundationEncoder;
+			else if (acceleration == VideoAccelerationMediaCodec)
+				name = kVideoEncoders[i].mediaCodecEncoder;
 
 			if (name && avcodec_find_encoder_by_name(name))
+				return true;
+
+			continue;
+		}
+
+		// A decoder of its own rather than a hwaccel of the usual one, so
+		// there is no hardware configuration to look for.
+		if (acceleration == VideoAccelerationMediaCodec)
+		{
+			const QByteArray name = QByteArray(kVideoEncoders[i].codec) + "_mediacodec";
+
+			if (avcodec_find_decoder_by_name(name.constData()))
 				return true;
 
 			continue;
@@ -3444,7 +4097,10 @@ bool VideoDevice::AccelerationBuiltIn(VideoAcceleration acceleration, bool encod
 
 QString VideoDevice::PlatformDriverName()
 {
-#if defined(Q_OS_LINUX)
+#if defined(Q_OS_ANDROID)
+	// NDK Camera2. Ahead of Linux, which Android counts as too.
+	return QStringLiteral("android_camera");
+#elif defined(Q_OS_LINUX)
 	return QStringLiteral("v4l2");
 #elif defined(Q_OS_MACOS) || defined(Q_OS_MAC)
 	return QStringLiteral("avfoundation");

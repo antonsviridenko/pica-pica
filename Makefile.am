@@ -318,6 +318,10 @@ pica_client_pica_client_LDFLAGS = -shared -Wl,-soname,libpica-client_$(ANDROID_A
 pica_client_pica_client_SOURCES += \
 pica-client/androidwindows.cpp \
 pica-client/androidwindows.h
+
+# The cameras, as the camera service lists them - see VideoDevice
+pica_client_pica_client_SOURCES += \
+pica-client/videoandroid.cpp
 endif
 
 # Listing PulseAudio sources and sinks in the settings dialog. The two

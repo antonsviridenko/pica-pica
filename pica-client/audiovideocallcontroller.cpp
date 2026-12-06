@@ -541,23 +541,36 @@ void AudioVideoCallController::call_from(QByteArray peer_id, QSize recommended_r
 }
 
 #ifdef Q_OS_ANDROID
-/* Android asks the user for the microphone at run time, and only the GUI
-   thread can ask - the audio thread that opens it cannot. Asked when "Call" or
-   "Answer" is pressed, so that the question comes up next to the button that
-   needs it. The call goes ahead whatever the answer: without a microphone the
-   capture side fails and says so, and the peer can still be heard.
+/* Android asks the user for the microphone and the camera at run time, and
+   only the GUI thread can ask - the threads that open them cannot. Asked when
+   "Call" or "Answer" is pressed, so that the question comes up next to the
+   button that needs it. The call goes ahead whatever the answers: without a
+   microphone or a camera the capture side fails and says so, and the peer can
+   still be heard and seen.
+
+   One question at a time, microphone first: the answer calls slot again,
+   which asks the next one. The camera only on a phone that has one, which
+   need not be the case - see the manifest.
 
    The answer only goes back to slot if the window it was asked for is still
    the current one: a call that ended while the question was up, and one that
    came in after it, are not the user's answer to anything. */
-bool AudioVideoCallController::askForMicrophone(void (AudioVideoCallController::*slot)())
+bool AudioVideoCallController::askForPermissions(void (AudioVideoCallController::*slot)())
 {
 	QMicrophonePermission microphone;
-	if (qApp->checkPermission(microphone) != Qt::PermissionStatus::Undetermined)
+	QCameraPermission camera;
+	QPermission permission;
+
+	if (qApp->checkPermission(microphone) == Qt::PermissionStatus::Undetermined)
+		permission = microphone;
+	else if (qApp->checkPermission(camera) == Qt::PermissionStatus::Undetermined &&
+	         !VideoDevice().Enumerate(CAPTURE).isEmpty())
+		permission = camera;
+	else
 		return false;
 
 	QPointer<CallWindow> asked(callwindow);
-	qApp->requestPermission(microphone, this, [this, asked, slot](const QPermission &) {
+	qApp->requestPermission(permission, this, [this, asked, slot](const QPermission &) {
 		if (asked && asked == callwindow)
 			(this->*slot)();
 	});
@@ -572,7 +585,7 @@ void AudioVideoCallController::initiate_call()
 		return;
 
 #ifdef Q_OS_ANDROID
-	if (askForMicrophone(&AudioVideoCallController::initiate_call))
+	if (askForPermissions(&AudioVideoCallController::initiate_call))
 		return;
 #endif
 
@@ -588,7 +601,7 @@ void AudioVideoCallController::accept_call()
 		return;
 
 #ifdef Q_OS_ANDROID
-	if (askForMicrophone(&AudioVideoCallController::accept_call))
+	if (askForPermissions(&AudioVideoCallController::accept_call))
 		return;
 #endif
 
