@@ -25,6 +25,149 @@
 #define VERSION_STRING ""
 #endif
 
+#ifdef Q_OS_ANDROID
+
+// There is no system tray on Android. What the tray icon shows - whether the
+// account is connected, and that there are unread messages - is shown as
+// notifications instead, by android/package/src/im/picapica/client/
+// PicaNotifications.java; its menu's items are all in the main window's menus
+// as well. The class keeps its interface, so that the rest of pica-client
+// need not know the difference.
+
+#include <QCoreApplication>
+#include <QGuiApplication>
+#include <QJniObject>
+
+static const char kNotificationsClass[] = "im/picapica/client/PicaNotifications";
+
+static QJniObject androidContext()
+{
+	return QNativeInterface::QAndroidApplication::context();
+}
+
+static void postStatus();
+
+PicaSysTray::PicaSysTray(QObject *parent) :
+	QObject(parent), systray_(nullptr), systrayMenu_(nullptr), timer_id_(0)
+{
+	QJniObject::callStaticMethod<void>(kNotificationsClass, "createChannels",
+	                                   "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V",
+	                                   androidContext().object(),
+	                                   QJniObject::fromString(tr("Connection status")).object<jstring>(),
+	                                   QJniObject::fromString(tr("Messages")).object<jstring>());
+
+	// Whatever a previous run left behind - it may have been killed rather
+	// than quit, with a status notification still claiming it is connected
+	QJniObject::callStaticMethod<void>(kNotificationsClass, "cancelAll",
+	                                   "(Landroid/content/Context;)V", androidContext().object());
+
+	connect(qApp, &QCoreApplication::aboutToQuit, this, []() {
+		QJniObject::callStaticMethod<void>(kNotificationsClass, "cancelAll",
+		                                   "(Landroid/content/Context;)V", androidContext().object());
+	});
+
+	// A tap on the new message notification brings the app to the front with
+	// an intent saying so, and does what activating the tray icon does on the
+	// desktop: opens the chat with the unread messages. Coming back to the
+	// app any other way just shows it as it was left.
+	connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
+		if (state != Qt::ApplicationActive)
+			return;
+
+		postStatus();
+
+		QJniObject intent = androidContext().callObjectMethod("getIntent", "()Landroid/content/Intent;");
+		if (!intent.isValid())
+			return;
+
+		QJniObject extra = QJniObject::fromString(QStringLiteral("im.picapica.client.SHOW_MESSAGES"));
+		if (!intent.callMethod<jboolean>("getBooleanExtra", "(Ljava/lang/String;Z)Z", extra.object<jstring>(), jboolean(false)))
+			return;
+
+		intent.callObjectMethod("removeExtra", "(Ljava/lang/String;)V", extra.object<jstring>());
+		emit doubleclicked();
+	});
+
+	connect(skynet, SIGNAL(BecameSelfAware()), this, SLOT(skynet_became_self_aware()));
+	connect(skynet, SIGNAL(LostSelfAwareness()), this, SLOT(skynet_lost_self_awareness()));
+}
+
+void PicaSysTray::systray_activated(QSystemTrayIcon::ActivationReason)
+{
+}
+
+// The status last shown, posted again whenever the app comes back to the
+// front: a notification posted before the user allowed them is dropped, and
+// the question is asked on top of the app, which becomes active again once it
+// is answered.
+static QString statusText;
+static bool statusOnline = false;
+
+static void postStatus()
+{
+	if (statusText.isEmpty())
+		return;
+
+	QJniObject::callStaticMethod<void>(kNotificationsClass, "showStatus",
+	                                   "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Z)V",
+	                                   androidContext().object(),
+	                                   QJniObject::fromString(Accounts::GetCurrentAccount().name).object<jstring>(),
+	                                   QJniObject::fromString(statusText).object<jstring>(),
+	                                   jboolean(statusOnline));
+}
+
+static void showStatus(const QString &text, bool online)
+{
+	// Asked for the first time an account logs in rather than at start: the
+	// first thing a fresh install shows is the settings dialog, and the
+	// question means more once there is a connection to tell about.
+	// Android asks the user only once; after that this does nothing.
+	static bool permissionRequested = false;
+	if (!permissionRequested)
+	{
+		permissionRequested = true;
+		QNativeInterface::QAndroidApplication::runOnAndroidMainThread([]() {
+			QJniObject::callStaticMethod<void>(kNotificationsClass, "requestPermission",
+			                                   "(Landroid/app/Activity;)V", androidContext().object());
+		});
+	}
+
+	statusText = text;
+	statusOnline = online;
+	postStatus();
+}
+
+void PicaSysTray::skynet_became_self_aware()
+{
+	showStatus(tr("Connected"), true);
+}
+
+void PicaSysTray::skynet_lost_self_awareness()
+{
+	showStatus(tr("Disconnected"), false);
+}
+
+void PicaSysTray::StartBlinking()
+{
+	QJniObject::callStaticMethod<void>(kNotificationsClass, "showMessages",
+	                                   "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V",
+	                                   androidContext().object(),
+	                                   QJniObject::fromString(QStringLiteral("Pica Pica")).object<jstring>(),
+	                                   QJniObject::fromString(tr("New message")).object<jstring>());
+}
+
+void PicaSysTray::StopBlinking()
+{
+	QJniObject::callStaticMethod<void>(kNotificationsClass, "cancelMessages",
+	                                   "(Landroid/content/Context;)V", androidContext().object());
+}
+
+void PicaSysTray::timerEvent(QTimerEvent *)
+{
+}
+
+#else // Q_OS_ANDROID
+
 PicaSysTray::PicaSysTray(QObject *parent) :
 	QObject(parent), emptyicon_(32, 32)
 {
@@ -94,3 +237,5 @@ void PicaSysTray::timerEvent(QTimerEvent *event)
 	systray_->setIcon(QIcon(emptyicon_));
 
 }
+
+#endif // Q_OS_ANDROID

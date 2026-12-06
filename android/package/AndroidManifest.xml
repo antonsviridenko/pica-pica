@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <!--
-    Qt 6.11's template manifest (src/android/templates/AndroidManifest.xml in
+    Qt 6.12's template manifest (src/android/templates/AndroidManifest.xml in
     a Qt for Android installation) with pica-client's permissions and features
     added. androiddeployqt fills in the "%%INSERT" placeholders, the package
     name included, from android/deployment-settings.json.
@@ -22,6 +22,8 @@
     <!-- calls -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- the connection status and new messages, see PicaNotifications.java -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- a phone without a camera can still chat and make voice calls -->
     <uses-feature android:name="android.hardware.camera" android:required="false" />
@@ -40,13 +42,14 @@
         android:hardwareAccelerated="true"
         android:label="-- %%INSERT_APP_NAME%% --"
         android:icon="-- %%INSERT_APP_ICON%% --"
-        android:enableOnBackInvokedCallback="false"
-        android:allowBackup="false"
-        android:fullBackupOnly="false">
+        android:enableOnBackInvokedCallback="true"
+        android:allowBackup="false">
         <!-- adjustResize: the on-screen keyboard shrinks the window instead of
-             covering the bottom of it, where a chat window's input box is -->
+             covering the bottom of it, where a chat window's input box is.
+             PicaActivity is Qt's activity keeping the intent a tapped
+             notification brings, see PicaActivity.java -->
         <activity
-            android:name="org.qtproject.qt.android.bindings.QtActivity"
+            android:name="im.picapica.client.PicaActivity"
             android:configChanges="orientation|uiMode|screenLayout|screenSize|smallestScreenSize|layoutDirection|locale|fontScale|keyboard|keyboardHidden|navigation|mcc|mnc|density"
             android:label="-- %%INSERT_APP_NAME%% --"
             android:launchMode="singleTop"

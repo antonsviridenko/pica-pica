@@ -57,6 +57,8 @@ EXTRA_DIST = 	iniparser/LICENSE \
 			android/build-dependencies.sh \
 			android/deployment-settings.json.in \
 			android/package/AndroidManifest.xml \
+			android/package/src/im/picapica/client/PicaActivity.java \
+			android/package/src/im/picapica/client/PicaNotifications.java \
 			pica-client/icons/icon_16x16.png \
 			pica-client/icons/icon_32x32.png \
 			pica-client/icons/icon_48x48.png
@@ -309,6 +311,11 @@ endif
 # outside calls into this library but Qt's loader, for main().
 if TARGET_ANDROID
 pica_client_pica_client_LDFLAGS = -shared -Wl,-soname,libpica-client_$(ANDROID_ABI).so -Wl,--no-undefined -Wl,-Bsymbolic
+
+# What it takes for windows laid out for a desktop to work on a phone
+pica_client_pica_client_SOURCES += \
+pica-client/androidwindows.cpp \
+pica-client/androidwindows.h
 endif
 
 # Listing PulseAudio sources and sinks in the settings dialog. The two
@@ -406,24 +413,35 @@ if TARGET_ANDROID
 # build directory as pica-client-<version>-<abi>[-release-unsigned].apk.
 #
 # androiddeployqt works in two directories. android-package/ is the package
-# source directory - the manifest, the launcher icon and the data files the
-# app reads, put together here from the source tree. android-build/ is the
+# source directory - the manifest, the Java sources, the launcher and
+# notification icons and the data files the app reads, put together here
+# from the source tree. The data files, the ones installed into
+# share/pica-client elsewhere, go to assets/pica-client/, where main.cpp looks
+# for them. android-build/ is the
 # Gradle project androiddeployqt generates, with pica-client's library under
 # libs/<abi>/ where it looks for it; it is kept between runs so that Gradle
 # can work incrementally.
 ANDROID_PACKAGE_DIR = android-package
 ANDROID_BUILD_DIR = android-build
 ANDROID_APP_LIBRARY = $(ANDROID_BUILD_DIR)/libs/$(ANDROID_ABI)/libpica-client_$(ANDROID_ABI).so
-ANDROIDDEPLOYQT_RUN = JAVA_HOME='$(JAVA_HOME)' $(ANDROIDDEPLOYQT) \
+# Gradle updates an existing APK in place, and leaves the space of every
+# entry it replaced behind as dead space in the file - a 68 MB APK grows by
+# the size of pica-client's library with each rebuild - so the previous one
+# goes first.
+ANDROIDDEPLOYQT_RUN = rm -f $(ANDROID_BUILD_DIR)/build/outputs/apk/*/*.apk && \
+	JAVA_HOME='$(JAVA_HOME)' $(ANDROIDDEPLOYQT) \
 	--input android/deployment-settings.json --output $(ANDROID_BUILD_DIR) \
 	--android-platform $(ANDROID_PLATFORM) --jdk '$(JAVA_HOME)' --gradle
 
 android-package-prepare: pica-client/pica-client android/deployment-settings.json
 	rm -rf $(ANDROID_PACKAGE_DIR)
-	$(MKDIR_P) $(ANDROID_PACKAGE_DIR)/assets $(ANDROID_PACKAGE_DIR)/res/drawable
+	$(MKDIR_P) $(ANDROID_PACKAGE_DIR)/assets/pica-client $(ANDROID_PACKAGE_DIR)/res/drawable
 	cp $(srcdir)/android/package/AndroidManifest.xml $(ANDROID_PACKAGE_DIR)/
-	cp $(srcdir)/pica-client/picapica-icon-sit.png $(ANDROID_PACKAGE_DIR)/res/drawable/icon.png
-	cp $(dist_pkgpicaclient_DATA:%=$(srcdir)/%) $(ANDROID_PACKAGE_DIR)/assets/
+	cp -R $(srcdir)/android/package/src $(ANDROID_PACKAGE_DIR)/
+	cp $(srcdir)/pica-client/picapica-icon-fly.png $(ANDROID_PACKAGE_DIR)/res/drawable/icon.png
+	cp $(srcdir)/pica-client/picapica-icon-fly.png $(ANDROID_PACKAGE_DIR)/res/drawable/notification_online.png
+	cp $(srcdir)/pica-client/picapica-icon-sit.png $(ANDROID_PACKAGE_DIR)/res/drawable/notification_offline.png
+	cp $(dist_pkgpicaclient_DATA:%=$(srcdir)/%) $(ANDROID_PACKAGE_DIR)/assets/pica-client/
 	$(MKDIR_P) $(ANDROID_BUILD_DIR)/libs/$(ANDROID_ABI)
 	cp pica-client/pica-client $(ANDROID_APP_LIBRARY)
 

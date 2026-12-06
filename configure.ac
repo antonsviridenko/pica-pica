@@ -561,10 +561,14 @@ AC_SUBST([PICA_WINDOWS_VERSION_COMMAS])
 #with the Qt libraries and plugins it uses through Gradle. What it needs to
 #know about the SDK, the NDK and Qt comes from the config.site
 #android/build-dependencies.sh writes - see android/README.md.
+#CONFIG_SITE is made precious so that config.status records it. Otherwise
+#the rerun make starts when configure.ac changes would come without it, and
+#without every setting below that it carries.
+AC_ARG_VAR([CONFIG_SITE], [site script to load, e.g. the one android/build-dependencies.sh writes])
 AC_ARG_VAR([ANDROID_SDK_ROOT], [Android SDK, for building the APK])
 AC_ARG_VAR([ANDROID_NDK_ROOT], [Android NDK, for building the APK])
 AC_ARG_VAR([ANDROID_API], [minimum Android API level the APK runs on])
-AC_ARG_VAR([ANDROID_PLATFORM], [Android SDK platform the APK is built against, e.g. android-36])
+AC_ARG_VAR([ANDROID_PLATFORM], [Android SDK platform the APK is built against, e.g. android-37.0])
 AC_ARG_VAR([ANDROID_BUILD_TOOLS_VERSION], [Android SDK build tools to package with])
 AC_ARG_VAR([QT_ANDROID_DIR], [Qt for Android installation for this ABI])
 AC_ARG_VAR([QT_HOST_DIR], [host Qt of the same version, with androiddeployqt])
@@ -596,7 +600,9 @@ AS_IF([test "x$TARGET_OS" = xandroid && test "x$PICA_CLIENT_ENABLED" = xyes], [
 		[AC_MSG_RESULT([$ANDROID_NDK_HOST])],
 		[AC_MSG_ERROR([$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/$ANDROID_NDK_HOST does not exist])])
 
-	ANDROID_TARGET_SDK=`echo "$ANDROID_PLATFORM" | sed 's/^android-//'`
+	#targetSdkVersion is the API level alone: platforms have been named
+	#with a minor version as well since API 36.1, android-37.0 say
+	ANDROID_TARGET_SDK=`echo "$ANDROID_PLATFORM" | sed -e 's/^android-//' -e 's/\..*$//'`
 
 	#Besides Qt, webrtc-audio-processing is the one shared library the APK
 	#carries; androiddeployqt only finds Qt's libraries by itself

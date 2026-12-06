@@ -62,9 +62,9 @@ ANDROID_ABIS=arm64-v8a android/build-dependencies.sh
 
 | | Version | Built as | Why |
 |---|---|---|---|
-| Android NDK | 27.2.12479018 | — | the one Qt 6.11 is built and tested with |
-| SDK platform, build tools | android-36, 36.0.0 | — | what Qt 6.11 compiles its Java code against and packages with |
-| Qt (qtbase) | 6.11.2 | shared, per ABI + host | Qt on Android exists only as shared libraries |
+| Android NDK | 30.0.16248370 | — | the one Qt 6.12 is built and tested with |
+| SDK platform, build tools | android-37.0, 37.0.0 | — | what Qt 6.12 compiles its Java code against and packages with |
+| Qt (qtbase) | 6.12.1 | shared, per ABI + host | Qt on Android exists only as shared libraries; 6.12 for the window surface fix, see the script |
 | OpenSSL | 3.6.5 | static | |
 | Opus | 1.5.2 | static | |
 | x264 | 2024-05-13 snapshot | static | software H.264 fallback |
@@ -98,7 +98,8 @@ android/
         ├── qt/             Qt for Android
         ├── bin/pkg-config  pkg-config that sees only this ABI's libraries
         ├── share/config.site
-        └── .installed/     stamps: what is built, at which version
+        ├── .installed/     stamps: what is built, at which version
+        └── .ndk-version    the NDK it was all built with; another one rebuilds the ABI
 ```
 
 ## Building the APK
@@ -132,6 +133,28 @@ android/sdk/build-tools/36.0.0/apksigner sign --ks <keystore> \
 
 The first `make apk` has Gradle download itself and the Android Gradle
 plugin into `~/.gradle`.
+
+## Running it
+
+In the emulator: `build-dependencies.sh emulator` installs the emulator, an
+Android 16 (API 36) x86_64 system image, and creates a virtual device called
+`pica-pica` in `~/.android/avd`. It is not part of a plain run. The emulator
+needs KVM: `/dev/kvm`, and being in the `kvm` group. Then, with the x86_64
+APK:
+
+```sh
+SDK=android/sdk
+$SDK/emulator/emulator -avd pica-pica -no-metrics &
+$SDK/platform-tools/adb install -r pica-client-<version>-x86_64.apk
+$SDK/platform-tools/adb shell am start -n im.picapica.client/.PicaActivity
+$SDK/platform-tools/adb logcat --pid=$($SDK/platform-tools/adb shell pidof im.picapica.client)
+```
+
+`-no-metrics`, because the emulator reports usage to Google by default.
+`qDebug()` and `qWarning()` output ends up in logcat.
+
+On a phone: enable USB debugging in its developer options, connect it, and
+use the same `adb` commands with the arm64-v8a APK.
 
 ### How it fits together
 

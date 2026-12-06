@@ -42,6 +42,11 @@
 #   config                   config.site, pkg-config wrapper and Qt .pc files,
 #                            for every ABI
 #
+# and one that only runs when named, for testing:
+#
+#   emulator                 the Android emulator, an x86_64 system image and
+#                            a virtual device to run the x86_64 APK on
+#
 # -f / --force rebuilds the named steps even when they are built already.
 # Without it a package is rebuilt only when its version here changes.
 #
@@ -49,7 +54,7 @@
 #   ANDROID_ABIS                 ABIs to build for, default "arm64-v8a x86_64".
 #                                x86_64 is there for the emulator.
 #   ANDROID_API                  minimum Android API level, default 28 - the
-#                                lowest Qt 6.11 supports, and the one AAudio
+#                                lowest Qt 6.12 supports, and the one AAudio
 #                                gained its voice call usage and input preset in
 #   ANDROID_SDK_ROOT             use an SDK installed elsewhere instead of
 #                                android/sdk; the packages listed below are
@@ -74,15 +79,24 @@ set -o pipefail
 
 # --- versions ---------------------------------------------------------------
 #
-# Qt and the SDK pieces go together: Qt 6.11 is built and tested with NDK
-# 27.2.12479018, compiles its Java code against android-36 and packages with
-# build tools 36.0.0 (see "Qt for Android - prerequisites" in the Qt 6.11
-# documentation). Change them together.
+# Qt and the SDK pieces go together: Qt 6.12 is built and tested with NDK
+# 30.0.16248370, compiles its Java code against android-37.0 and packages with
+# build tools 37.0.0 (see "Qt for Android - prerequisites" in the Qt 6.12
+# documentation). Change them together. Since API 36.1 Android platforms carry
+# a minor version in their name; there is no plain android-37.
+#
+# 6.12 rather than 6.11 because of how 6.11 creates a window's surface: it
+# waits for the Android UI thread to do it, and aborts the app when that
+# thread is itself waiting for the Qt one, which the keyboard's queries make
+# happen whenever a window closes with a text field focused and another one
+# opens - "Failed to acquire deadlock protector for
+# QAndroidPlatformOpenGLWindow::eglSurface()". 6.12 creates the surface
+# without waiting.
 
-QT_VERSION=6.11.2
-ANDROID_NDK_VERSION=27.2.12479018
-ANDROID_PLATFORM=android-36
-ANDROID_BUILD_TOOLS_VERSION=36.0.0
+QT_VERSION=6.12.1
+ANDROID_NDK_VERSION=30.0.16248370
+ANDROID_PLATFORM=android-37.0
+ANDROID_BUILD_TOOLS_VERSION=37.0.0
 
 # The SDK command line tools, from Google's repository index
 # (https://dl.google.com/android/repository/repository2-3.xml, package
@@ -109,7 +123,7 @@ ABSEIL_CPP_WRAP_PATCH=abseil-cpp_20240722.0-3_patch.zip
 
 # file name in distfiles/ | URL | SHA-256
 SOURCES=(
-	"qtbase-everywhere-src-$QT_VERSION.tar.xz|https://download.qt.io/official_releases/qt/${QT_VERSION%.*}/$QT_VERSION/submodules/qtbase-everywhere-src-$QT_VERSION.tar.xz|5b2e00eccaf5a4d8c14134ffa0ea8dfd0a35ae1ffc7f8d87fa4305a1ed23cf22"
+	"qtbase-everywhere-src-$QT_VERSION.tar.xz|https://download.qt.io/official_releases/qt/${QT_VERSION%.*}/$QT_VERSION/submodules/qtbase-everywhere-src-$QT_VERSION.tar.xz|cd837bb9fd631e20439a04eaa0c2f252f19ad92fdf5adf10229d0fbc2fab2d53"
 	"openssl-$OPENSSL_VERSION.tar.gz|https://github.com/openssl/openssl/releases/download/openssl-$OPENSSL_VERSION/openssl-$OPENSSL_VERSION.tar.gz|a2157c2830efdec3788939b00c9b0638306d3f0bbb76dc4832ee503bb397df98"
 	"opus-$OPUS_VERSION.tar.gz|https://downloads.xiph.org/releases/opus/opus-$OPUS_VERSION.tar.gz|65c1d2f78b9f2fb20082c38cbe47c951ad5839345876e46941612ee87f9a7ce1"
 	"x264-$X264_VERSION.tar.bz2|https://code.videolan.org/videolan/x264/-/archive/$X264_COMMIT/x264-$X264_COMMIT.tar.bz2|2a1b197fd1fbc85045794f18c9353648a9ae3cbe194b7b92d523d096f9445464"
@@ -125,6 +139,14 @@ SOURCES=(
 # The per-ABI steps, in build order: FFmpeg links Opus, x264 and libvpx.
 LIBRARY_STEPS='openssl opus x264 libvpx ffmpeg miniupnpc zxing-cpp webrtc-audio-processing qtbase'
 ALL_STEPS="fetch sdk host-qt $LIBRARY_STEPS config"
+OPTIONAL_STEPS='emulator'
+
+# For the emulator step. An x86_64 image, because that is what runs at native
+# speed under KVM, on the same Android version the APK targets. The virtual
+# device goes where the emulator looks by default, ~/.android/avd.
+EMULATOR_SYSTEM_IMAGE=system-images/android-36/google_apis/x86_64
+EMULATOR_AVD_NAME=pica-pica
+EMULATOR_DEVICE=pixel_7
 
 # Qt modules pica-client's configure asks pkg-config for, see QT_MODULES in
 # configure.ac. Qt does not generate .pc files for Android, so the config step
@@ -231,7 +253,7 @@ function check_version {
 		|| die "$1 $2 is too old: $4"
 }
 
-# Qt and Gradle both find the JDK through JAVA_HOME. Qt 6.11 wants 21 or newer.
+# Qt and Gradle both find the JDK through JAVA_HOME. Qt 6.12 wants 21 or newer.
 function setup_java {
 	local javac_path version
 
@@ -359,6 +381,50 @@ function setup_sdk {
 	note "this accepts the Android SDK terms, https://developer.android.com/studio/terms"
 	# shellcheck disable=SC2086
 	android_cli sdk install $missing < /dev/null
+}
+
+# The emulator, a system image and a virtual device using them. avdmanager is
+# still the plain command line tool rather than a front for the Android CLI,
+# and takes the system image in the old ';' notation.
+function setup_emulator {
+	local missing='' image_dir=$sdk_root/${EMULATOR_SYSTEM_IMAGE}
+
+	test -x "$sdk_root/cmdline-tools/latest/bin/android" || die "no SDK command line tools in $sdk_root - run the sdk step first"
+
+	test -x "$sdk_root/emulator/emulator" || missing="$missing emulator"
+	test -d "$image_dir"                  || missing="$missing $EMULATOR_SYSTEM_IMAGE"
+
+	if test -n "$missing"
+	then
+		note "installing SDK packages:$missing"
+		note "this accepts the Android SDK terms, https://developer.android.com/studio/terms"
+		# shellcheck disable=SC2086
+		android_cli sdk install $missing < /dev/null
+	else
+		note "the emulator and its system image are installed already, skipping"
+	fi
+
+	if env ANDROID_SDK_ROOT="$sdk_root" "$sdk_root/cmdline-tools/latest/bin/avdmanager" list avd -c \
+		| grep -qx "$EMULATOR_AVD_NAME"
+	then
+		note "the virtual device $EMULATOR_AVD_NAME exists already, skipping"
+	else
+		note "creating the virtual device $EMULATOR_AVD_NAME"
+		# "no" answers its question whether to create a custom hardware profile
+		echo no | env ANDROID_SDK_ROOT="$sdk_root" "$sdk_root/cmdline-tools/latest/bin/avdmanager" \
+			create avd -n "$EMULATOR_AVD_NAME" -d "$EMULATOR_DEVICE" \
+			-k "$(echo "$EMULATOR_SYSTEM_IMAGE" | tr / ';')"
+	fi
+
+	# Without KVM the emulator still starts, but an x86_64 Android on a
+	# software CPU is too slow to be of use
+	if ! test -r /dev/kvm || ! test -w /dev/kvm
+	then
+		note "WARNING: /dev/kvm is missing or not accessible to $(id -un) - the emulator needs KVM"
+		note "(enable KVM in the kernel and add yourself to the kvm group)"
+	fi
+
+	note "start it with:  $sdk_root/emulator/emulator -avd $EMULATOR_AVD_NAME -no-metrics"
 }
 
 function require_ndk {
@@ -843,6 +909,25 @@ EOF
 }
 
 # run_library_step STEP: build one library for every ABI
+# Everything in prefix/<abi> has to come from one NDK: libraries built by two
+# of them and linked into one APK can disagree about libc++, which shows only
+# as missing symbols when the app starts. The version stamps say nothing about
+# the NDK, so an ABI built with another one is started over from scratch.
+function check_abi_ndk {
+	local marker=$abi_prefix/.ndk-version built_with
+
+	built_with=$(cat "$marker" 2>/dev/null || true)
+
+	if test -d "$abi_prefix" && test "$built_with" != "$ANDROID_NDK_VERSION"
+	then
+		note "$abi was built with NDK ${built_with:-unknown} rather than $ANDROID_NDK_VERSION, rebuilding all of it"
+		rm -rf "${abi_prefix:?}"
+	fi
+
+	mkdir -p "$abi_prefix"
+	echo "$ANDROID_NDK_VERSION" > "$marker"
+}
+
 function run_library_step {
 	local step=$1 version build_function
 
@@ -864,6 +949,7 @@ function run_library_step {
 	for abi in $ANDROID_ABIS
 	do
 		setup_abi "$abi"
+		check_abi_ndk
 
 		if is_built "$abi_prefix" "$step" "$version"
 		then
@@ -885,6 +971,7 @@ function run_config_step {
 	for abi in $ANDROID_ABIS
 	do
 		setup_abi "$abi"
+		check_abi_ndk
 		note "writing config.site and the Qt .pc files for $abi"
 		write_pkg_config_wrapper
 		write_qt_pkgconfig
@@ -903,9 +990,9 @@ do
 		-h|--help)  usage; exit 0 ;;
 		-*)         die "unknown option $1 (try --help)" ;;
 		*)
-			case " $ALL_STEPS " in
+			case " $ALL_STEPS $OPTIONAL_STEPS " in
 				*" $1 "*) steps+=("$1") ;;
-				*)        die "unknown step $1 - the steps are: $ALL_STEPS" ;;
+				*)        die "unknown step $1 - the steps are: $ALL_STEPS $OPTIONAL_STEPS" ;;
 			esac
 			;;
 	esac
@@ -925,6 +1012,7 @@ do
 		sdk)     setup_sdk ;;
 		host-qt) build_host_qt ;;
 		config)  run_config_step ;;
+		emulator) setup_emulator ;;
 		*)       run_library_step "$step" ;;
 	esac
 done

@@ -199,9 +199,11 @@ SettingsDialog::SettingsDialog(QWidget *parent) :
 	portRow->addStretch(1);
 	manualLayout->addLayout(portRow);
 
-	manualLayout->addWidget(new QLabel(tr("Addresses announced to peers, tried by them in this order. "
-	                                      "Put the external address and port of a port forwarded "
-	                                      "on your router here.")));
+	QLabel *lbAnnouncedAddrs = new QLabel(tr("Addresses announced to peers, tried by them in this order. "
+	                                         "Put the external address and port of a port forwarded "
+	                                         "on your router here."));
+	lbAnnouncedAddrs->setWordWrap(true);
+	manualLayout->addWidget(lbAnnouncedAddrs);
 
 	addrTable = new QTableWidget(0, 2);
 	addrTable->setHorizontalHeaderLabels(QStringList() << tr("Address") << tr("Port"));
