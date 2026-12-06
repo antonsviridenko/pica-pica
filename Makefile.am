@@ -60,6 +60,7 @@ EXTRA_DIST = 	iniparser/LICENSE \
 			android/package/src/im/picapica/client/PicaActivity.java \
 			android/package/src/im/picapica/client/PicaAudio.java \
 			android/package/src/im/picapica/client/PicaNotifications.java \
+			android/package/src/im/picapica/client/PicaService.java \
 			pica-client/icons/icon_16x16.png \
 			pica-client/icons/icon_32x32.png \
 			pica-client/icons/icon_48x48.png

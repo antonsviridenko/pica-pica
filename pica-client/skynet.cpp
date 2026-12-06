@@ -97,6 +97,7 @@ SkyNet::SkyNet()
 
 	file_transfer_timer_id = 0;
 	call_timer_id = 0;
+	nodelink_reconnect_timer_id = 0;
 	call_active = false;
 
 }
@@ -283,7 +284,7 @@ void SkyNet::nodelink_closed(PICA_c2n *c2n, int error)
 		active_nodelink = NULL;
 		self_aware = false;
 		emit LostSelfAwareness();
-		nodelink_reconnect_timer_id = startTimer(10000);
+		start_nodelink_reconnect_timer();
 	}
 	else
 	{
@@ -332,7 +333,22 @@ void SkyNet::nodelink_failed(PICA_c2n *c2n, int error)
 	{
 		self_aware = false;
 		emit LostSelfAwareness();
+		start_nodelink_reconnect_timer();
+	}
+}
+
+void SkyNet::start_nodelink_reconnect_timer()
+{
+	if (nodelink_reconnect_timer_id == 0)
 		nodelink_reconnect_timer_id = startTimer(10000);
+}
+
+void SkyNet::stop_nodelink_reconnect_timer()
+{
+	if (nodelink_reconnect_timer_id != 0)
+	{
+		killTimer(nodelink_reconnect_timer_id);
+		nodelink_reconnect_timer_id = 0;
 	}
 }
 
@@ -510,7 +526,7 @@ void SkyNet::timerEvent(QTimerEvent *e)
 
 	if (!self_aware && e->timerId() == nodelink_reconnect_timer_id)
 	{
-		killTimer(nodelink_reconnect_timer_id);
+		stop_nodelink_reconnect_timer();
 		Join(skynet_account);
 	}
 }
@@ -584,6 +600,8 @@ void SkyNet::do_Join(const Accounts::AccountRecord &accrec)
 
 	join_deferred = false;
 	directc2c_cfg = effective_directc2c_config(dcs.state);
+
+	emit Joining();
 
 	if (!connecting_nodes.empty())
 	{
@@ -771,9 +789,42 @@ void SkyNet::listener_status_msg(QString msg, bool is_critical)
 	emit StatusMsg(msg, is_critical);
 }
 
+void SkyNet::Reconnect()
+{
+	QMetaObject::invokeMethod(this, "do_Reconnect", Qt::AutoConnection);
+}
+
+void SkyNet::do_Reconnect()
+{
+	if (self_aware)
+	{
+		// what the event loop does when the connection breaks, see
+		// nodelink_closed(), but without the wait
+		PICA_close_c2n(active_nodelink);
+		active_nodelink = NULL;
+		self_aware = false;
+
+		active_filetransfers_reset();
+		call_active_set(false, QByteArray());
+
+		emit LostSelfAwareness();
+	}
+	else if (connecting_nodes.isEmpty() && nodelink_reconnect_timer_id == 0)
+	{
+		// offline on purpose, or still waiting for the listener
+		return;
+	}
+
+	// do_Join() closes the connections still connecting over the old network
+	stop_nodelink_reconnect_timer();
+	do_Join(skynet_account);
+}
+
 void SkyNet::do_Exit()
 {
 	join_deferred = false;
+	// a reconnection still due would bring the client back online
+	stop_nodelink_reconnect_timer();
 
 	if (self_aware && active_nodelink)
 	{
@@ -794,6 +845,7 @@ void SkyNet::do_Exit()
 	connecting_nodes.clear();
 
 	emit LostSelfAwareness();
+	emit Exited();
 }
 
 void SkyNet::SendFile(QByteArray to, QString filepath)

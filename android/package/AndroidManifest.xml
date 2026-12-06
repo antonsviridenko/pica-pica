@@ -28,6 +28,14 @@
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <!-- the connection status and new messages, see PicaNotifications.java -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- staying connected in the background, and the microphone and camera
+         staying on during a call in the background, see PicaService.java -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <!-- PicaService's watch for a change of network -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <!-- a phone without a camera can still chat and make voice calls -->
     <uses-feature android:name="android.hardware.camera" android:required="false" />
@@ -72,7 +80,25 @@
           <meta-data
                 android:name="android.app.arguments"
                 android:value="-- %%INSERT_APP_ARGUMENTS%% --" />
+
+          <!-- Without it Qt stops every Qt thread's event loop, the network
+               thread's too, as soon as the app is in the background -->
+          <meta-data
+                android:name="android.app.background_running"
+                android:value="true" />
         </activity>
+
+        <!-- specialUse: a connection to the user's chosen node, kept for as
+             long as an account is logged in. microphone and camera are added
+             only for the length of a call. -->
+        <service
+            android:name="im.picapica.client.PicaService"
+            android:foregroundServiceType="specialUse|microphone|camera"
+            android:exported="false">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps the connection to a Pica Pica node open while logged in, so that messages and calls arrive with the app in the background. Pica Pica is a peer-to-peer messenger without a push notification service." />
+        </service>
 
         <provider
             android:name="androidx.core.content.FileProvider"

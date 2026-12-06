@@ -26,8 +26,18 @@
 #include <QMetaObject>
 #ifdef Q_OS_ANDROID
 #include <QCoreApplication>
+#include <QJniObject>
 #include <QPermissions>
 #include <QPointer>
+
+/* Android silences the microphone and stops the camera of an app in the
+   background, unless its foreground service says it is using them - see
+   PicaService.java. Only an app in front may say so, which it is when "Call"
+   or "Answer" is pressed. */
+static void keepCallInBackground(bool call)
+{
+	QJniObject::callStaticMethod<void>("im/picapica/client/PicaService", "setCall", "(Z)V", jboolean(call));
+}
 #endif
 
 
@@ -364,6 +374,10 @@ void AudioVideoCallController::finishCall(bool notify_peer)
 	stopAudioPipeline();
 	stopVideoPipeline();
 
+#ifdef Q_OS_ANDROID
+	keepCallInBackground(false);
+#endif
+
 	if (!notify_peer)
 		return;
 
@@ -587,6 +601,8 @@ void AudioVideoCallController::initiate_call()
 #ifdef Q_OS_ANDROID
 	if (askForPermissions(&AudioVideoCallController::initiate_call))
 		return;
+
+	keepCallInBackground(true);
 #endif
 
 	m_state = CallDialing;
@@ -603,6 +619,8 @@ void AudioVideoCallController::accept_call()
 #ifdef Q_OS_ANDROID
 	if (askForPermissions(&AudioVideoCallController::accept_call))
 		return;
+
+	keepCallInBackground(true);
 #endif
 
 	stopTones();

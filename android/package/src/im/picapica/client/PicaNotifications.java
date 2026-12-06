@@ -45,7 +45,8 @@ public class PicaNotifications
 
     private static final String CHANNEL_STATUS = "status";
     private static final String CHANNEL_MESSAGES = "messages";
-    private static final int ID_STATUS = 1;
+    // also PicaService's, whose notification the status is while it runs
+    static final int ID_STATUS = 1;
     private static final int ID_MESSAGES = 2;
     private static final int REQUEST_NOTIFICATION_PERMISSION = 0x7069;
 
@@ -77,18 +78,39 @@ public class PicaNotifications
                                         REQUEST_NOTIFICATION_PERMISSION);
     }
 
+    // The status last shown, for PicaService to start with
+    private static String statusTitle = "";
+    private static String statusText = "";
+    private static boolean statusOnline;
+
+    // Posted with PicaService's id: while the service runs, this updates its
+    // notification
     public static void showStatus(Context context, String title, String text, boolean online)
     {
-        Notification notification = new Notification.Builder(context, CHANNEL_STATUS)
-                .setSmallIcon(drawable(context, online ? "notification_online" : "notification_offline"))
-                .setContentTitle(title)
-                .setContentText(text)
+        synchronized (PicaNotifications.class) {
+            statusTitle = title;
+            statusText = text;
+            statusOnline = online;
+        }
+
+        notify(context, ID_STATUS, statusNotification(context));
+    }
+
+    public static void cancelStatus(Context context)
+    {
+        context.getSystemService(NotificationManager.class).cancel(ID_STATUS);
+    }
+
+    static synchronized Notification statusNotification(Context context)
+    {
+        return new Notification.Builder(context, CHANNEL_STATUS)
+                .setSmallIcon(drawable(context, statusOnline ? "notification_online" : "notification_offline"))
+                .setContentTitle(statusTitle)
+                .setContentText(statusText)
                 .setContentIntent(openApp(context, false))
                 .setOngoing(true)
                 .setShowWhen(false)
                 .build();
-
-        notify(context, ID_STATUS, notification);
     }
 
     public static void showMessages(Context context, String title, String text)

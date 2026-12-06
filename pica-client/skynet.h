@@ -42,6 +42,10 @@ public:
 	~SkyNet();
 	void Join(const Accounts::AccountRecord &accrec);
 	void Exit();
+	// The network the node connection was made over is no longer the one in
+	// use: connects again over the new one at once rather than waiting for
+	// the connection to time out. Does nothing while offline on purpose.
+	void Reconnect();
 	// Reads the direct connection settings again, after the settings dialog
 	// stored them: starts, restarts or stops the listener as they say.
 	void ApplyDirectC2CSettings();
@@ -73,6 +77,10 @@ signals:
 	void Delivered(QByteArray to);
 	void BecameSelfAware();
 	void LostSelfAwareness();
+	// Connecting to the nodes - once for Join(), and again for every attempt
+	// to reconnect until Exit() - and being offline on purpose after Exit()
+	void Joining();
+	void Exited();
 	void PeerCertificateReceived(QByteArray peer_id, QString cert_pem, bool *verified);
 	void CertificateForged(QByteArray peer_id, QString received_cert, QString stored_cert);
 	void StatusMsg(QString msg, bool is_critical);
@@ -150,7 +158,10 @@ private:
 	QMap<QByteArray, QList<QString> > msgqueues;
 	QMap<QByteArray, QList<QString> > sndfilequeues;
 	QMap<QByteArray, quint32> c2c_reconnect_timeouts;
+	// 0 unless waiting to connect to the nodes again
 	int nodelink_reconnect_timer_id;
+	void start_nodelink_reconnect_timer();
+	void stop_nodelink_reconnect_timer();
 	int event_loop_timer_id;
 	int file_transfer_timer_id;
 	int c2c_reconnect_timer_id;
@@ -339,6 +350,7 @@ private slots:
 	// direct call if already on that thread, queued otherwise.
 	void do_Join(const Accounts::AccountRecord &accrec);
 	void do_Exit();
+	void do_Reconnect();
 	void do_ApplyDirectC2CSettings();
 
 	void do_SendMessage(QByteArray to, QString msg);
