@@ -543,8 +543,13 @@ static QString extract_android_resources()
 	if (files.isEmpty())
 		qWarning() << "No resources found in" << source;
 
-	for (const QString &name : files)
+	for (const QString &entry : files)
 	{
+		// The name alone: Qt 5 lists assets as "assets:/<name>", Qt 6 as
+		// "<name>". Cut out of the string rather than with QFileInfo, which
+		// asks Qt 5's assets file engine, and that gives the whole path back.
+		const QString name = entry.section(QLatin1Char('/'), -1);
+
 		// QFile::copy() does not overwrite, and gives the copy the asset's
 		// read-only permissions, which would keep the next start from
 		// replacing it if they were left as they are
@@ -581,6 +586,25 @@ int main(int argc, char *argv[])
 	// with a finger. Without it Qt uses long presses only for the selection
 	// handles in text fields.
 	qputenv("QT_ANDROID_ENABLE_RIGHT_MOUSE_FROM_LONG_PRESS", "1");
+
+#if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+	// What Qt 6 always does: sizes given in pixels - icons, the toolbar's
+	// buttons, minimum sizes - scaled by the screen's density, fonts staying
+	// as they are. Without it Qt 5 draws them in physical pixels, at half
+	// their size on a 2x screen. The manifest's auto_screen_scale_factor
+	// would do it too if Qt 5.15's loader did not misspell its name. The
+	// density as it is rather than rounded, as Qt 6 has it: Qt 5 would make
+	// 1.5x, common on older phones, a 2x.
+	QCoreApplication::setAttribute(Qt::AA_EnableHighDpiScaling);
+	QCoreApplication::setAttribute(Qt::AA_UseHighDpiPixmaps);
+	QGuiApplication::setHighDpiScaleFactorRoundingPolicy(Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
+
+	// Fusion rather than Qt 5's Android style, which is made of the device's
+	// own button images and paddings, in physical pixels, and scales them
+	// once more on top: buttons came out twice as tall, text unchanged. The
+	// manifest has Qt leave the style data unextracted for it.
+	QApplication::setStyle(QStringLiteral("Fusion"));
+#endif
 #endif
 
 	QApplication a(argc, argv);

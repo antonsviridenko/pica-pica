@@ -101,14 +101,26 @@ public class PicaAudio
         }
     }
 
+    // A device's address, which tells two of a type apart - two Bluetooth
+    // headsets, say. Android 8.1, which the Qt 5 build runs on, has no
+    // getAddress(); devices are told apart by type alone there.
+    private static String address(AudioDeviceInfo device)
+    {
+        if (Build.VERSION.SDK_INT < 28)
+            return "";
+
+        String address = device.getAddress();
+        return address != null ? address : "";
+    }
+
     private static String deviceKey(AudioDeviceInfo device)
     {
         String type = typeName(device.getType());
         if (type == null)
             return null;
 
-        String address = device.getAddress();
-        return (address == null || address.isEmpty()) ? type : type + "/" + address;
+        String address = address(device);
+        return address.isEmpty() ? type : type + "/" + address;
     }
 
     private static AudioManager audioManager(Context context)
@@ -136,7 +148,7 @@ public class PicaAudio
             result.add(key);
             result.add(typeName(device.getType()));
             result.add(product != null ? product.toString() : "");
-            result.add(device.getAddress() != null ? device.getAddress() : "");
+            result.add(address(device));
         }
 
         return result.toArray(new String[0]);

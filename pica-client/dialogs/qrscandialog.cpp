@@ -29,8 +29,7 @@
 #include <QPainterPath>
 #include <QMetaObject>
 #ifdef Q_OS_ANDROID
-#include <QCoreApplication>
-#include <QPermissions>
+#include "../androidcompat.h"
 #endif
 
 // What the camera is asked for. 720p resolves the modules of a code shown on a
@@ -219,15 +218,13 @@ void QrScanDialog::startCamera()
 #ifdef Q_OS_ANDROID
 	// Android asks the user for the camera at run time, and only the GUI
 	// thread can ask. Whatever the answer, it comes back here.
-	QCameraPermission camera;
-
-	switch (qApp->checkPermission(camera))
+	switch (AndroidCompat::checkPermission(AndroidCompat::Permission::Camera))
 	{
-	case Qt::PermissionStatus::Undetermined:
+	case AndroidCompat::PermissionStatus::Undetermined:
 		m_viewfinder->setMessage(tr("Waiting for permission to use the camera..."));
-		qApp->requestPermission(camera, this, [this](const QPermission &) { startCamera(); });
+		AndroidCompat::requestPermission(AndroidCompat::Permission::Camera, this, [this]() { startCamera(); });
 		return;
-	case Qt::PermissionStatus::Denied:
+	case AndroidCompat::PermissionStatus::Denied:
 		// Said plainly rather than left to the camera failing to open, which
 		// only knows it as an error in an external library.
 		m_viewfinder->setMessage(tr("The app is not allowed to use the camera.\n\n"

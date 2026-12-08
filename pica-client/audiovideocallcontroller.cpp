@@ -25,10 +25,8 @@
 #include <QDebug>
 #include <QMetaObject>
 #ifdef Q_OS_ANDROID
-#include <QCoreApplication>
-#include <QJniObject>
-#include <QPermissions>
 #include <QPointer>
+#include "androidcompat.h"
 
 /* Android silences the microphone and stops the camera of an app in the
    background, unless its foreground service says it is using them - see
@@ -571,20 +569,20 @@ void AudioVideoCallController::call_from(QByteArray peer_id, QSize recommended_r
    came in after it, are not the user's answer to anything. */
 bool AudioVideoCallController::askForPermissions(void (AudioVideoCallController::*slot)())
 {
-	QMicrophonePermission microphone;
-	QCameraPermission camera;
-	QPermission permission;
+	using AndroidCompat::Permission;
+	using AndroidCompat::PermissionStatus;
+	Permission permission;
 
-	if (qApp->checkPermission(microphone) == Qt::PermissionStatus::Undetermined)
-		permission = microphone;
-	else if (qApp->checkPermission(camera) == Qt::PermissionStatus::Undetermined &&
+	if (AndroidCompat::checkPermission(Permission::Microphone) == PermissionStatus::Undetermined)
+		permission = Permission::Microphone;
+	else if (AndroidCompat::checkPermission(Permission::Camera) == PermissionStatus::Undetermined &&
 	         !VideoDevice().Enumerate(CAPTURE).isEmpty())
-		permission = camera;
+		permission = Permission::Camera;
 	else
 		return false;
 
 	QPointer<CallWindow> asked(callwindow);
-	qApp->requestPermission(permission, this, [this, asked, slot](const QPermission &) {
+	AndroidCompat::requestPermission(permission, this, [this, asked, slot]() {
 		if (asked && asked == callwindow)
 			(this->*slot)();
 	});

@@ -46,8 +46,7 @@
 #include <QHostAddress>
 #include <memory>
 #ifdef Q_OS_ANDROID
-#include <QCoreApplication>
-#include <QPermissions>
+#include "../androidcompat.h"
 #endif
 
 // The device tests are not part of any call, but the devices only run for an
@@ -1018,10 +1017,10 @@ void SettingsDialog::toggleAudioTest()
 #ifdef Q_OS_ANDROID
 	// See askForPermissions() in audiovideocallcontroller.cpp. A denial shows
 	// up as the test failing to open the microphone, with the reason.
-	QMicrophonePermission microphone;
-	if (qApp->checkPermission(microphone) == Qt::PermissionStatus::Undetermined)
+	if (AndroidCompat::checkPermission(AndroidCompat::Permission::Microphone)
+	        == AndroidCompat::PermissionStatus::Undetermined)
 	{
-		qApp->requestPermission(microphone, this, [this](const QPermission &) {
+		AndroidCompat::requestPermission(AndroidCompat::Permission::Microphone, this, [this]() {
 			if (audioTestState == AudioTestIdle)
 				toggleAudioTest();
 		});
@@ -1253,10 +1252,10 @@ void SettingsDialog::toggleVideoTest()
 #ifdef Q_OS_ANDROID
 	// As for the microphone test. A denial shows up as the test failing to
 	// open the camera, with the reason.
-	QCameraPermission camera;
-	if (qApp->checkPermission(camera) == Qt::PermissionStatus::Undetermined)
+	if (AndroidCompat::checkPermission(AndroidCompat::Permission::Camera)
+	        == AndroidCompat::PermissionStatus::Undetermined)
 	{
-		qApp->requestPermission(camera, this, [this](const QPermission &) {
+		AndroidCompat::requestPermission(AndroidCompat::Permission::Camera, this, [this]() {
 			if (!videoTestRunning)
 				toggleVideoTest();
 		});

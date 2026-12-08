@@ -20,11 +20,11 @@
 
 #include <QCoreApplication>
 #include <QDebug>
-#include <QJniEnvironment>
-#include <QJniObject>
 #include <QObject>
 
 #include <aaudio/AAudio.h>
+
+#include "androidcompat.h"
 
 // Device lists, the audio mode and call routing are AudioManager's, and the
 // NDK has no API for any of them - see PicaAudio.java.
@@ -34,7 +34,7 @@ static const qint64 kNanosPerMs = 1000000;
 
 static QJniObject androidContext()
 {
-	return QNativeInterface::QAndroidApplication::context();
+	return AndroidCompat::context();
 }
 
 static QString resultString(aaudio_result_t result)
@@ -227,41 +227,49 @@ bool AAudioBackend::openStream(QString *error)
 
 	m_platformAec = false;
 
-	if (m_isCapture)
+	// Input presets, usages and content types came with Android 9 (API 28).
+	// On 8.1, the oldest the Qt 5 build runs on, a stream is opened without
+	// them: capture as the plain microphone, so no platform echo
+	// cancellation and pica-client's own does the job, see m_platformAec;
+	// playback as media, which the call's audio mode still routes.
+	if (__builtin_available(android 28, *))
 	{
-		// VOICE_COMMUNICATION is the preset that brings the platform's echo
-		// cancellation, noise suppression and gain control along.
-		// VOICE_RECOGNITION is the one every device has that is documented
-		// to have none of them - UNPROCESSED would be the purer choice, but
-		// devices are free not to support it.
-		switch (m_mode)
+		if (m_isCapture)
 		{
-		case NativeAudioVoiceCall:
-			AAudioStreamBuilder_setInputPreset(builder, AAUDIO_INPUT_PRESET_VOICE_COMMUNICATION);
-			m_platformAec = true;
-			break;
-		case NativeAudioVoiceCallRaw:
-			AAudioStreamBuilder_setInputPreset(builder, AAUDIO_INPUT_PRESET_VOICE_RECOGNITION);
-			break;
-		case NativeAudioPlain:
-			AAudioStreamBuilder_setInputPreset(builder, AAUDIO_INPUT_PRESET_GENERIC);
-			break;
-		}
-	}
-	else
-	{
-		// Both call modes are calls as far as playback goes, so both get the
-		// voice usage that puts them on the call's device and volume. Only
-		// the capture side differs, as on the other platforms.
-		if (m_mode == NativeAudioPlain)
-		{
-			AAudioStreamBuilder_setUsage(builder, AAUDIO_USAGE_MEDIA);
-			AAudioStreamBuilder_setContentType(builder, AAUDIO_CONTENT_TYPE_SONIFICATION);
+			// VOICE_COMMUNICATION is the preset that brings the platform's echo
+			// cancellation, noise suppression and gain control along.
+			// VOICE_RECOGNITION is the one every device has that is documented
+			// to have none of them - UNPROCESSED would be the purer choice, but
+			// devices are free not to support it.
+			switch (m_mode)
+			{
+			case NativeAudioVoiceCall:
+				AAudioStreamBuilder_setInputPreset(builder, AAUDIO_INPUT_PRESET_VOICE_COMMUNICATION);
+				m_platformAec = true;
+				break;
+			case NativeAudioVoiceCallRaw:
+				AAudioStreamBuilder_setInputPreset(builder, AAUDIO_INPUT_PRESET_VOICE_RECOGNITION);
+				break;
+			case NativeAudioPlain:
+				AAudioStreamBuilder_setInputPreset(builder, AAUDIO_INPUT_PRESET_GENERIC);
+				break;
+			}
 		}
 		else
 		{
-			AAudioStreamBuilder_setUsage(builder, AAUDIO_USAGE_VOICE_COMMUNICATION);
-			AAudioStreamBuilder_setContentType(builder, AAUDIO_CONTENT_TYPE_SPEECH);
+			// Both call modes are calls as far as playback goes, so both get the
+			// voice usage that puts them on the call's device and volume. Only
+			// the capture side differs, as on the other platforms.
+			if (m_mode == NativeAudioPlain)
+			{
+				AAudioStreamBuilder_setUsage(builder, AAUDIO_USAGE_MEDIA);
+				AAudioStreamBuilder_setContentType(builder, AAUDIO_CONTENT_TYPE_SONIFICATION);
+			}
+			else
+			{
+				AAudioStreamBuilder_setUsage(builder, AAUDIO_USAGE_VOICE_COMMUNICATION);
+				AAudioStreamBuilder_setContentType(builder, AAUDIO_CONTENT_TYPE_SPEECH);
+			}
 		}
 	}
 
@@ -537,10 +545,10 @@ QList<MediaDeviceInfo> pica_enumerate_aaudio(enum MediaDeviceStreamDirection dir
 		result << d;
 	}
 
-	QJniObject list = QJniObject::callStaticMethod<jobjectArray>(kAudioClass, "listDevices",
-	                                                             "(Landroid/content/Context;Z)[Ljava/lang/String;",
-	                                                             androidContext().object(),
-	                                                             (jboolean)(dir == CAPTURE));
+	QJniObject list = QJniObject::callStaticObjectMethod(kAudioClass, "listDevices",
+	                                                     "(Landroid/content/Context;Z)[Ljava/lang/String;",
+	                                                     androidContext().object(),
+	                                                     (jboolean)(dir == CAPTURE));
 	if (!list.isValid())
 		return result;
 

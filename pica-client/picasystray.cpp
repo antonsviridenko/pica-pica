@@ -36,8 +36,7 @@
 
 #include <QCoreApplication>
 #include <QGuiApplication>
-#include <QJniEnvironment>
-#include <QJniObject>
+#include "androidcompat.h"
 #include "skynet.h"
 
 static const char kNotificationsClass[] = "im/picapica/client/PicaNotifications";
@@ -47,7 +46,7 @@ static const char kServiceClass[] = "im/picapica/client/PicaService";
 
 static QJniObject androidContext()
 {
-	return QNativeInterface::QAndroidApplication::context();
+	return AndroidCompat::context();
 }
 
 static void postStatus();
@@ -55,8 +54,10 @@ static void showStatus(const QString &text, bool online);
 static void stopService();
 static bool serviceStarted = false;
 
-// PicaService.networkChanged(), called on Android's main thread
-static void JNICALL networkChanged(JNIEnv *, jclass)
+// PicaService.networkChanged(), called on Android's main thread. Found by
+// the JVM under its JNI name, which takes no registering - Qt 5 has nothing
+// to register native methods with.
+extern "C" JNIEXPORT void JNICALL Java_im_picapica_client_PicaService_networkChanged(JNIEnv *, jclass)
 {
 	skynet->Reconnect();
 }
@@ -64,13 +65,6 @@ static void JNICALL networkChanged(JNIEnv *, jclass)
 PicaSysTray::PicaSysTray(QObject *parent) :
 	QObject(parent), systray_(nullptr), systrayMenu_(nullptr), timer_id_(0)
 {
-	const JNINativeMethod serviceMethods[] = {
-		{ "networkChanged", "()V", reinterpret_cast<void *>(networkChanged) }
-	};
-	QJniEnvironment env;
-	if (!env.registerNativeMethods(kServiceClass, serviceMethods, 1))
-		qWarning("PicaService.networkChanged() not registered");
-
 	QJniObject::callStaticMethod<void>(kNotificationsClass, "createChannels",
 	                                   "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V",
 	                                   androidContext().object(),
@@ -168,7 +162,7 @@ static void showStatus(const QString &text, bool online)
 	if (!permissionRequested)
 	{
 		permissionRequested = true;
-		QNativeInterface::QAndroidApplication::runOnAndroidMainThread([]() {
+		AndroidCompat::runOnAndroidMainThread([]() {
 			QJniObject::callStaticMethod<void>(kNotificationsClass, "requestPermission",
 			                                   "(Landroid/app/Activity;)V", androidContext().object());
 		});

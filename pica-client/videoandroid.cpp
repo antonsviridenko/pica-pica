@@ -27,10 +27,10 @@
 
 #include "mediadevice.h"
 #include "videodevice.h"
+#include "androidcompat.h"
 
 #include <QCoreApplication>
 #include <QDebug>
-#include <QJniObject>
 #include <QList>
 #include <QMap>
 #include <QPair>
@@ -290,7 +290,7 @@ int pica_android_display_rotation()
 	// the activity's own display, which needs API 30, and the service rather
 	// than Activity.getWindowManager(), which the context Qt hands out need
 	// not have.
-	const QJniObject context = QNativeInterface::QAndroidApplication::context();
+	const QJniObject context = AndroidCompat::context();
 	const QJniObject windowManager =
 	    context.callObjectMethod("getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;",
 	                             QJniObject::fromString(QStringLiteral("window")).object<jstring>());

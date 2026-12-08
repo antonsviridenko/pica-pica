@@ -36,9 +36,12 @@
 #   fetch                    download every source archive (useful to do the
 #                            rest offline)
 #   sdk                      SDK command line tools, NDK, platform, build tools
-#   host-qt                  the host Qt
+#   host-qt                  the host Qt (Qt 6 only: Qt 5 builds its host
+#                            tools along with each Qt for Android)
 #   openssl opus x264 libvpx ffmpeg miniupnpc zxing-cpp webrtc-audio-processing qtbase
 #                            the libraries, for every ABI in ANDROID_ABIS
+#   qtandroidextras          Qt 5 only, after qtbase: Qt 5's Java access,
+#                            which Qt 6 has in QtCore
 #   config                   config.site, pkg-config wrapper and Qt .pc files,
 #                            for every ABI
 #
@@ -51,11 +54,22 @@
 # Without it a package is rebuilt only when its version here changes.
 #
 # Environment variables understood by this script:
+#   QT_VERSION_MAJOR             6 (default) or 5. 5 builds the Qt 5.15
+#                                variant, for the phones Qt 6.12 does not run
+#                                on: Android 8.x, which Qt 6.12 is too new
+#                                for, and 32-bit ARM ones. It is built apart
+#                                from the Qt 6 one, in build-qt5/ and
+#                                prefix-qt5/, as the libraries are built for
+#                                another API level.
 #   ANDROID_ABIS                 ABIs to build for, default "arm64-v8a x86_64".
-#                                x86_64 is there for the emulator.
+#                                x86_64 is there for the emulator. With Qt 5,
+#                                "armeabi-v7a arm64-v8a".
 #   ANDROID_API                  minimum Android API level, default 28 - the
 #                                lowest Qt 6.12 supports, and the one AAudio
-#                                gained its voice call usage and input preset in
+#                                gained its voice call usage and input preset
+#                                in. With Qt 5, 27: Android 8.1, the first
+#                                one with an AAudio that works, see
+#                                nativeaudio_aaudio.cpp
 #   ANDROID_SDK_ROOT             use an SDK installed elsewhere instead of
 #                                android/sdk; the packages listed below are
 #                                installed into it if missing. It needs
@@ -93,8 +107,27 @@ set -o pipefail
 # QAndroidPlatformOpenGLWindow::eglSurface()". 6.12 creates the surface
 # without waiting.
 
-QT_VERSION=6.12.1
+QT6_VERSION=6.12.1
 ANDROID_NDK_VERSION=30.0.16248370
+
+# Qt 5.15's last open source release, the variant for Android 8.x and 32-bit
+# ARM phones. It builds with the same NDK: its Android mkspec uses the NDK's
+# LLVM tools rather than the GNU binutils that NDK r23 dropped. The archive
+# has MD5 sums only; the SHA-256 below were taken from files that matched
+# them.
+QT5_VERSION=5.15.19
+# The Gradle and Android Gradle plugin Qt 5's own Gradle template is set to
+# instead of its 7.2 and 7.0.2, which do not run on the JDKs Qt 6 needs: the
+# ones Qt 6.12's template uses.
+QT5_GRADLE_VERSION=9.5.1
+QT5_ANDROID_GRADLE_PLUGIN_VERSION=9.2.1
+
+QT_VERSION_MAJOR=${QT_VERSION_MAJOR:-6}
+case "$QT_VERSION_MAJOR" in
+	6) QT_VERSION=$QT6_VERSION ;;
+	5) QT_VERSION=$QT5_VERSION ;;
+	*) echo "ERROR: QT_VERSION_MAJOR=$QT_VERSION_MAJOR - it is 6 or 5" >&2; exit 1 ;;
+esac
 ANDROID_PLATFORM=android-37.0
 ANDROID_BUILD_TOOLS_VERSION=37.0.0
 
@@ -122,8 +155,20 @@ ABSEIL_CPP_VERSION=20240722.0
 ABSEIL_CPP_WRAP_PATCH=abseil-cpp_20240722.0-3_patch.zip
 
 # file name in distfiles/ | URL | SHA-256
+if test "$QT_VERSION_MAJOR" = 5
+then
+	QT_SOURCES=(
+		"qtbase-everywhere-opensource-src-$QT_VERSION.tar.xz|https://download.qt.io/archive/qt/${QT_VERSION%.*}/$QT_VERSION/submodules/qtbase-everywhere-opensource-src-$QT_VERSION.tar.xz|51e91c73abacab81e64efd01bf95794e79c0e605ad80947a024769f0dd620a32"
+		"qtandroidextras-everywhere-opensource-src-$QT_VERSION.tar.xz|https://download.qt.io/archive/qt/${QT_VERSION%.*}/$QT_VERSION/submodules/qtandroidextras-everywhere-opensource-src-$QT_VERSION.tar.xz|fae0198a69f55f5b74df2e26623ccf015b14405d87a9a00b6b33d8f96db8836c"
+	)
+else
+	QT_SOURCES=(
+		"qtbase-everywhere-src-$QT_VERSION.tar.xz|https://download.qt.io/official_releases/qt/${QT_VERSION%.*}/$QT_VERSION/submodules/qtbase-everywhere-src-$QT_VERSION.tar.xz|cd837bb9fd631e20439a04eaa0c2f252f19ad92fdf5adf10229d0fbc2fab2d53"
+	)
+fi
+
 SOURCES=(
-	"qtbase-everywhere-src-$QT_VERSION.tar.xz|https://download.qt.io/official_releases/qt/${QT_VERSION%.*}/$QT_VERSION/submodules/qtbase-everywhere-src-$QT_VERSION.tar.xz|cd837bb9fd631e20439a04eaa0c2f252f19ad92fdf5adf10229d0fbc2fab2d53"
+	"${QT_SOURCES[@]}"
 	"openssl-$OPENSSL_VERSION.tar.gz|https://github.com/openssl/openssl/releases/download/openssl-$OPENSSL_VERSION/openssl-$OPENSSL_VERSION.tar.gz|a2157c2830efdec3788939b00c9b0638306d3f0bbb76dc4832ee503bb397df98"
 	"opus-$OPUS_VERSION.tar.gz|https://downloads.xiph.org/releases/opus/opus-$OPUS_VERSION.tar.gz|65c1d2f78b9f2fb20082c38cbe47c951ad5839345876e46941612ee87f9a7ce1"
 	"x264-$X264_VERSION.tar.bz2|https://code.videolan.org/videolan/x264/-/archive/$X264_COMMIT/x264-$X264_COMMIT.tar.bz2|2a1b197fd1fbc85045794f18c9353648a9ae3cbe194b7b92d523d096f9445464"
@@ -136,9 +181,16 @@ SOURCES=(
 	"$ABSEIL_CPP_WRAP_PATCH|https://wrapdb.mesonbuild.com/v2/abseil-cpp_20240722.0-3/get_patch|12dd8df1488a314c53e3751abd2750cf233b830651d168b6a9f15e7d0cf71f7b"
 )
 
-# The per-ABI steps, in build order: FFmpeg links Opus, x264 and libvpx.
-LIBRARY_STEPS='openssl opus x264 libvpx ffmpeg miniupnpc zxing-cpp webrtc-audio-processing qtbase'
-ALL_STEPS="fetch sdk host-qt $LIBRARY_STEPS config"
+# The per-ABI steps, in build order: FFmpeg links Opus, x264 and libvpx, and
+# QtAndroidExtras is built with qtbase's qmake.
+if test "$QT_VERSION_MAJOR" = 5
+then
+	LIBRARY_STEPS='openssl opus x264 libvpx ffmpeg miniupnpc zxing-cpp webrtc-audio-processing qtbase qtandroidextras'
+	ALL_STEPS="fetch sdk $LIBRARY_STEPS config"
+else
+	LIBRARY_STEPS='openssl opus x264 libvpx ffmpeg miniupnpc zxing-cpp webrtc-audio-processing qtbase'
+	ALL_STEPS="fetch sdk host-qt $LIBRARY_STEPS config"
+fi
 OPTIONAL_STEPS='emulator'
 
 # For the emulator step. An x86_64 image, because that is what runs at native
@@ -155,14 +207,23 @@ QT_PKGCONFIG_MODULES='Core Gui Widgets Sql Network'
 
 # --- settings ---------------------------------------------------------------
 
-ANDROID_ABIS=${ANDROID_ABIS:-arm64-v8a x86_64}
-ANDROID_API=${ANDROID_API:-28}
 JOBS=${JOBS:-$(nproc)}
 
 android_dir=$(cd "$(dirname "$0")" && pwd)
 distfiles_dir=$android_dir/distfiles
-build_dir=$android_dir/build
-prefix_dir=$android_dir/prefix
+
+if test "$QT_VERSION_MAJOR" = 5
+then
+	ANDROID_ABIS=${ANDROID_ABIS:-armeabi-v7a arm64-v8a}
+	ANDROID_API=${ANDROID_API:-27}
+	build_dir=$android_dir/build-qt5
+	prefix_dir=$android_dir/prefix-qt5
+else
+	ANDROID_ABIS=${ANDROID_ABIS:-arm64-v8a x86_64}
+	ANDROID_API=${ANDROID_API:-28}
+	build_dir=$android_dir/build
+	prefix_dir=$android_dir/prefix
+fi
 sdk_root=${ANDROID_SDK_ROOT:-$android_dir/sdk}
 ndk_root=$sdk_root/ndk/$ANDROID_NDK_VERSION
 toolchain_dir=$ndk_root/toolchains/llvm/prebuilt/linux-x86_64
@@ -452,8 +513,18 @@ function setup_abi {
 			libvpx_target=x86_64-android-gcc
 			meson_cpu_family=x86_64
 			;;
+		armeabi-v7a)
+			# The NDK's compilers are named armv7a-, its directories arm-.
+			# NEON is a given: every armeabi-v7a device Android 8 runs on
+			# has it, and the NDK has enabled it by default since r21.
+			triple=armv7a-linux-androideabi
+			openssl_target=android-arm
+			ffmpeg_arch=arm
+			libvpx_target=armv7-android-gcc
+			meson_cpu_family=arm
+			;;
 		*)
-			die "unsupported ABI $abi - arm64-v8a and x86_64 are"
+			die "unsupported ABI $abi - arm64-v8a, x86_64 and armeabi-v7a are"
 			;;
 	esac
 
@@ -497,8 +568,15 @@ EOF
 # --- steps ------------------------------------------------------------------
 
 # is_built PREFIX NAME VERSION: whether the stamp an earlier run left is there
+# and -f does not ask for a rebuild anyway
 function is_built {
-	test "$force" = 0 && test -f "$1/.installed/$2-$3"
+	test "$force" = 0 && has_stamp "$@"
+}
+
+# has_stamp PREFIX NAME VERSION: whether NAME VERSION is built, -f or not -
+# for what a step needs built before it
+function has_stamp {
+	test -f "$1/.installed/$2-$3"
 }
 
 function mark_built {
@@ -611,7 +689,7 @@ function build_libvpx {
 	fetch "libvpx-$LIBVPX_VERSION.tar.gz"
 	unpack "libvpx-$LIBVPX_VERSION.tar.gz" "$src"
 
-	# On arm64 the compiler is the assembler (the NDK has had no GNU as since
+	# On ARM the compiler is the assembler (the NDK has had no GNU as since
 	# r24); on x86_64 it is nasm. Only VP9 is built: it is the one libvpx
 	# codec pica-client uses, and realtime-only drops the encoder's two pass
 	# and "good"/"best" quality machinery a call never asks for.
@@ -808,7 +886,13 @@ function build_qtbase {
 	local src=$abi_build_dir/qtbase
 	local obj=$abi_build_dir/qtbase-build
 
-	is_built "$prefix_dir/host" qtbase "$QT_VERSION" || die "host Qt $QT_VERSION is not built - run the host-qt step first"
+	if test "$QT_VERSION_MAJOR" = 5
+	then
+		build_qt5base
+		return
+	fi
+
+	has_stamp "$prefix_dir/host" qtbase "$QT_VERSION" || die "host Qt $QT_VERSION is not built - run the host-qt step first"
 
 	fetch "qtbase-everywhere-src-$QT_VERSION.tar.xz"
 	unpack "qtbase-everywhere-src-$QT_VERSION.tar.xz" "$src"
@@ -835,46 +919,224 @@ function build_qtbase {
 	rm -rf "$src" "$obj"
 }
 
-# One .pc file per Qt module pica-client's configure asks for, saying what
-# the Linux ones would. libexecdir is the one thing that differs: configure
-# finds moc and uic through it, and they have to be the host Qt's.
-function write_qt_pkgconfig {
-	local qt=$abi_prefix/qt module requires lib cflags
+# Qt 5 builds its own host tools along with it - qmake, moc, uic, rcc and
+# androiddeployqt end up in the same prefix, so there is no host Qt to build
+# first. Its Java side is compiled for 8 rather than Qt 5's default 7, which
+# today's JDKs refuse. ANDROID_API_VERSION names the SDK platform it is
+# compiled against: left to itself Qt 5 wants android-31 or guesses the
+# newest from the platforms' names, which it cannot do since they have a
+# minor version in them. It is read when the Java code is built, so it has to
+# be there for make, not only for configure.
+function build_qt5base {
+	local src=$abi_build_dir/qtbase
+	local obj=$abi_build_dir/qtbase-build
 
-	for module in $QT_PKGCONFIG_MODULES
+	fetch "qtbase-everywhere-opensource-src-$QT_VERSION.tar.xz"
+	unpack "qtbase-everywhere-opensource-src-$QT_VERSION.tar.xz" "$src"
+	rm -rf "$obj" "$abi_prefix/qt"
+	mkdir -p "$obj"
+	# QtAndroidExtras is installed into Qt's prefix, and went with it
+	rm -f "$abi_prefix/.installed/qtandroidextras-"*
+
+	# The test for <future> links with -lpthread, which Android has in its
+	# libc. The NDK used to have an empty libpthread for such builds and no
+	# longer does, so the test fails and Qt goes without the feature - and
+	# without QThread::create(), which pica-client uses.
+	sed -i 's|"unix:!vxworks:LIBS += -lpthread"|"unix:!vxworks:!android:LIBS += -lpthread"|' \
+		"$src/src/corelib/configure.json"
+	grep -q '"unix:!vxworks:!android:LIBS += -lpthread"' "$src/src/corelib/configure.json" \
+		|| die "Qt $QT_VERSION's <future> test is not what build-dependencies.sh expects to change"
+
+	(
+		cd "$obj"
+		export ANDROID_API_VERSION=$ANDROID_PLATFORM
+		"$src/configure" -xplatform android-clang -prefix "$abi_prefix/qt" \
+			-opensource -confirm-license -release \
+			-android-sdk "$sdk_root" -android-ndk "$ndk_root" \
+			-android-ndk-host linux-x86_64 \
+			-android-ndk-platform "android-$ANDROID_API" \
+			-android-abis "$abi" \
+			-android-javac-source 8 -android-javac-target 8 \
+			-nomake examples -nomake tests \
+			-no-openssl
+		make -j"$JOBS"
+		make install
+	)
+
+	rm -rf "$src" "$obj"
+	update_qt5_gradle_template "$abi_prefix/qt"
+}
+
+# update_qt5_gradle_template QT: set the Gradle project androiddeployqt makes
+# from QT's templates to QT5_GRADLE_VERSION and
+# QT5_ANDROID_GRADLE_PLUGIN_VERSION. It is done here rather than with a
+# build.gradle in the app's package directory because androiddeployqt only
+# puts a package file over a template one that is older. The build.gradle is
+# Qt 6.12's, but for Qt 5's Java sources and its loader, which needs the
+# native libraries extracted, and the namespace, which plugin 8 and later want
+# and Qt 5 does not pass on: it is read from the manifest androiddeployqt
+# writes.
+function update_qt5_gradle_template {
+	local qt=$1
+
+	sed -i "s|^distributionUrl=.*|distributionUrl=https\\\\://services.gradle.org/distributions/gradle-$QT5_GRADLE_VERSION-bin.zip|" \
+		"$qt/src/3rdparty/gradle/gradle/wrapper/gradle-wrapper.properties"
+
+	cat > "$qt/src/android/templates/build.gradle" <<EOF
+// Written by pica-pica's android/build-dependencies.sh in place of Qt 5's own,
+// for Gradle $QT5_GRADLE_VERSION and the Android Gradle plugin $QT5_ANDROID_GRADLE_PLUGIN_VERSION
+buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+
+    dependencies {
+        classpath 'com.android.tools.build:gradle:$QT5_ANDROID_GRADLE_PLUGIN_VERSION'
+    }
+}
+
+repositories {
+    google()
+    mavenCentral()
+}
+
+apply plugin: 'com.android.application'
+
+dependencies {
+    implementation fileTree(dir: 'libs', include: ['*.jar', '*.aar'])
+}
+
+android {
+    namespace = new groovy.xml.XmlSlurper().parse(file('AndroidManifest.xml')).@package.text()
+    compileSdkVersion androidCompileSdkVersion
+    buildToolsVersion androidBuildToolsVersion
+    ndkVersion = androidNdkVersion
+
+    buildFeatures.aidl true
+
+    sourceSets {
+        main {
+            manifest.srcFile 'AndroidManifest.xml'
+            java.srcDirs = [qt5AndroidDir + '/src', 'src', 'java']
+            aidl.srcDirs = [qt5AndroidDir + '/src', 'src', 'aidl']
+            res.srcDirs = [qt5AndroidDir + '/res', 'res']
+            resources.srcDirs = ['resources']
+            assets.srcDirs = ['assets']
+            jniLibs.srcDirs = ['libs']
+       }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError = false
+    }
+
+    aaptOptions {
+        noCompress 'rcc'
+    }
+
+    packagingOptions {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
+    defaultConfig {
+        minSdkVersion qtMinSdkVersion
+        targetSdkVersion qtTargetSdkVersion
+        ndk.abiFilters = qtTargetAbiList.split(",")
+    }
+}
+EOF
+}
+
+# QAndroidJniObject and QtAndroid, what Qt 6 has in QtCore as QJniObject and
+# QNativeInterface::QAndroidApplication
+function build_qtandroidextras {
+	local src=$abi_build_dir/qtandroidextras
+
+	has_stamp "$abi_prefix" qtbase "$QT_VERSION" || die "Qt $QT_VERSION for $abi is not built - run the qtbase step first"
+
+	fetch "qtandroidextras-everywhere-opensource-src-$QT_VERSION.tar.xz"
+	unpack "qtandroidextras-everywhere-opensource-src-$QT_VERSION.tar.xz" "$src"
+
+	(
+		cd "$src"
+		export ANDROID_API_VERSION=$ANDROID_PLATFORM
+		"$abi_prefix/qt/bin/qmake"
+		make -j"$JOBS"
+		make install
+	)
+}
+
+# One .pc file per Qt module pica-client's configure asks for, saying what
+# the Linux ones would. Where moc and uic are is the one thing that differs,
+# as configure finds them through it: for Qt 6 libexecdir, which has to be the
+# host Qt's, for Qt 5 host_bins, which is the Qt for Android's own bin/.
+function write_qt_pkgconfig {
+	local qt=$abi_prefix/qt qt_name=Qt$QT_VERSION_MAJOR modules=$QT_PKGCONFIG_MODULES
+	local module requires lib cflags tool_dirs
+
+	if test "$QT_VERSION_MAJOR" = 5
+	then
+		modules="$modules AndroidExtras"
+		tool_dirs="host_bins=$qt/bin"
+	else
+		tool_dirs="bindir=$host_qt_prefix/bin
+libexecdir=$host_qt_prefix/libexec"
+	fi
+
+	for module in $modules
 	do
-		lib=$qt/lib/libQt6${module}_$abi.so
+		lib=$qt/lib/lib$qt_name${module}_$abi.so
 		test -f "$lib" || die "$lib not found - is Qt for $abi built?"
 
 		case "$module" in
 			Core)    requires='' ;;
-			Widgets) requires='Qt6Gui' ;;
-			*)       requires='Qt6Core' ;;
+			Widgets) requires="${qt_name}Gui" ;;
+			*)       requires="${qt_name}Core" ;;
 		esac
 
 		cflags="-I\${includedir} -I\${includedir}/Qt$module -DQT_$(echo "$module" | tr '[:lower:]' '[:upper:]')_LIB"
 		test "$module" = Core && cflags="$cflags -I\${prefix}/mkspecs/android-clang"
 
-		cat > "$abi_prefix/lib/pkgconfig/Qt6$module.pc" <<EOF
+		cat > "$abi_prefix/lib/pkgconfig/$qt_name$module.pc" <<EOF
 # Generated by android/build-dependencies.sh - Qt does not install .pc files
 # for Android
 prefix=$qt
 libdir=\${prefix}/lib
 includedir=\${prefix}/include
-bindir=$host_qt_prefix/bin
-libexecdir=$host_qt_prefix/libexec
+$tool_dirs
 
-Name: Qt6 $module
+Name: $qt_name $module
 Description: Qt $module module for Android $abi
 Version: $QT_VERSION
 Requires: $requires
-Libs: -L\${libdir} -lQt6${module}_$abi
+Libs: -L\${libdir} -l$qt_name${module}_$abi
 Cflags: $cflags
 EOF
 	done
 }
 
 function write_config_site {
+	local qt_host_dir=$host_qt_prefix qt_settings=''
+
+	# Qt 5's androiddeployqt is in the Qt for Android itself. The APK targets
+	# Android 14 rather than the platform it is built against: from 15 on, an
+	# app targeting it is drawn under the status and navigation bars, which
+	# Qt 5 knows nothing about.
+	if test "$QT_VERSION_MAJOR" = 5
+	then
+		qt_host_dir=$abi_prefix/qt
+		qt_settings="with_qt=qt5
+ANDROID_TARGET_SDK=34"
+	fi
+
 	mkdir -p "$abi_prefix/share"
 
 	cat > "$abi_prefix/share/config.site" <<EOF
@@ -903,8 +1165,9 @@ ANDROID_ABI='$abi'
 ANDROID_API='$ANDROID_API'
 ANDROID_TRIPLE='$triple'
 QT_ANDROID_DIR='$abi_prefix/qt'
-QT_HOST_DIR='$host_qt_prefix'
+QT_HOST_DIR='$qt_host_dir'
 JAVA_HOME='$JAVA_HOME'
+$qt_settings
 EOF
 }
 
@@ -940,7 +1203,7 @@ function run_library_step {
 		miniupnpc)               version=$MINIUPNPC_VERSION ;;
 		zxing-cpp)               version=$ZXING_CPP_VERSION ;;
 		webrtc-audio-processing) version=$WEBRTC_AUDIO_PROCESSING_VERSION ;;
-		qtbase)                  version=$QT_VERSION ;;
+		qtbase|qtandroidextras)  version=$QT_VERSION ;;
 	esac
 	build_function=build_${step//-/_}
 

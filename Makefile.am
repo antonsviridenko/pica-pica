@@ -61,6 +61,8 @@ EXTRA_DIST = 	iniparser/LICENSE \
 			android/package/src/im/picapica/client/PicaAudio.java \
 			android/package/src/im/picapica/client/PicaNotifications.java \
 			android/package/src/im/picapica/client/PicaService.java \
+			android/package/qt5/AndroidManifest.xml \
+			android/package/qt5/src/im/picapica/client/PicaActivity.java \
 			pica-client/icons/icon_16x16.png \
 			pica-client/icons/icon_32x32.png \
 			pica-client/icons/icon_48x48.png
@@ -311,7 +313,8 @@ endif
 # missing and only fails when the app starts on the device. -Bsymbolic,
 # because FFmpeg's aarch64 assembly addresses its own tables with relocations
 # a shared library only allows against symbols that bind locally; nothing
-# outside calls into this library but Qt's loader, for main().
+# outside calls into this library but Qt's loader, for main(), and the JVM,
+# for the native methods of the Java classes in android/package/src.
 if TARGET_ANDROID
 pica_client_pica_client_LDFLAGS = -shared -Wl,-soname,libpica-client_$(ANDROID_ABI).so -Wl,--no-undefined -Wl,-Bsymbolic
 
@@ -319,6 +322,11 @@ pica_client_pica_client_LDFLAGS = -shared -Wl,-soname,libpica-client_$(ANDROID_A
 pica_client_pica_client_SOURCES += \
 pica-client/androidwindows.cpp \
 pica-client/androidwindows.h
+
+# Java and run time permissions, for Qt 6 and Qt 5 alike
+pica_client_pica_client_SOURCES += \
+pica-client/androidcompat.cpp \
+pica-client/androidcompat.h
 
 # The cameras, as the camera service lists them - see VideoDevice
 pica_client_pica_client_SOURCES += \
@@ -427,7 +435,8 @@ if TARGET_ANDROID
 # for them. android-build/ is the
 # Gradle project androiddeployqt generates, with pica-client's library under
 # libs/<abi>/ where it looks for it; it is kept between runs so that Gradle
-# can work incrementally.
+# can work incrementally. A Qt 5 build has android/package/qt5/ laid over the
+# package source directory: Qt 5's manifest and activity.
 ANDROID_PACKAGE_DIR = android-package
 ANDROID_BUILD_DIR = android-build
 ANDROID_APP_LIBRARY = $(ANDROID_BUILD_DIR)/libs/$(ANDROID_ABI)/libpica-client_$(ANDROID_ABI).so
@@ -449,6 +458,9 @@ android-package-prepare: pica-client/pica-client android/deployment-settings.jso
 	cp $(srcdir)/pica-client/picapica-icon-fly.png $(ANDROID_PACKAGE_DIR)/res/drawable/notification_online.png
 	cp $(srcdir)/pica-client/picapica-icon-sit.png $(ANDROID_PACKAGE_DIR)/res/drawable/notification_offline.png
 	cp $(dist_pkgpicaclient_DATA:%=$(srcdir)/%) $(ANDROID_PACKAGE_DIR)/assets/pica-client/
+if ANDROID_QT5
+	cp -R $(srcdir)/android/package/qt5/. $(ANDROID_PACKAGE_DIR)/
+endif
 	$(MKDIR_P) $(ANDROID_BUILD_DIR)/libs/$(ANDROID_ABI)
 	cp pica-client/pica-client $(ANDROID_APP_LIBRARY)
 
