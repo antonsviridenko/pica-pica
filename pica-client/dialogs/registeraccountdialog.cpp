@@ -129,9 +129,14 @@ void RegisterAccountDialog::setPasswordClick()
 
 void RegisterAccountDialog::Register()
 {
-	//check name
-	QString name = nickname->text();
+	//check name. Spaces at either end go: a phone's keyboard leaves one after
+	//a word it completed, and in the certificate they would only make the
+	//name come out quoted. Put back into the field, which stageSignCert()
+	//reads again.
+	QString name = nickname->text().trimmed();
 	QString rand;
+
+	nickname->setText(name);
 
 	if (name.toUtf8().size() > 63) //64 bytes - CN length in X509 certificate
 	{
