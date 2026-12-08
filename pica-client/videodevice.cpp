@@ -114,6 +114,12 @@ bool pica_android_camera_orientation(const QString &device, int *sensorOrientati
 // How far the screen is turned from the natural way up, in degrees counter-
 // clockwise - Display.getRotation(). Callable from any thread.
 int pica_android_display_rotation();
+// For a camera not in that list - one only the Java API reaches: starts it,
+// and returns the socket its pictures come through as I420, or -1. See
+// openCamera().
+int pica_android_java_camera_start(const QString &device, int width, int height, int framerate);
+
+#include <unistd.h>
 #endif
 
 #ifdef PICA_V4L2
@@ -1565,12 +1571,56 @@ static int openCamera(const AVInputFormat *ifmt, const QByteArray &url,
 	// android_camera ignores the url and takes the camera by its position in
 	// the camera service's list instead, which is looked up afresh for every
 	// open: it moves when an external camera comes or goes.
-	const int cameraIndex = pica_android_camera_index(QString::fromUtf8(url));
+	const QString device = QString::fromUtf8(url);
+	const int cameraIndex = pica_android_camera_index(device);
 
 	if (cameraIndex < 0)
 	{
+		// Not in the NDK's list: a camera on the old HAL 1, which only the
+		// Java API reaches - see videoandroid.cpp. Its pictures come through
+		// a socket, which FFmpeg reads as rawvideo, so that all after this is
+		// as for any other camera. It gives one size, the one asked for, the
+		// largest there is when none is.
 		av_dict_free(&opts);
-		return AVERROR(ENODEV);
+
+		int w = width, h = height;
+
+		if (w <= 0 || h <= 0)
+		{
+			const QList<VideoCaptureFormat> formats = pica_android_capture_formats(device);
+
+			if (formats.isEmpty())
+				return AVERROR(ENODEV);
+
+			w = formats.first().width;
+			h = formats.first().height;
+			framerate = 0;
+		}
+
+		const int fd = pica_android_java_camera_start(device, w, h, framerate);
+
+		if (fd < 0)
+			return AVERROR(EIO);
+
+		// Stamped as they are read rather than counted at the nominal rate:
+		// the camera delivers fewer frames where it has to expose longer.
+		av_dict_set(&opts, "video_size", QString("%1x%2").arg(w).arg(h).toUtf8().constData(), 0);
+		av_dict_set(&opts, "pixel_format", "yuv420p", 0);
+		av_dict_set(&opts, "framerate", QString::number(framerate > 0 ? framerate : 30).toUtf8().constData(), 0);
+		av_dict_set(&opts, "use_wallclock_as_timestamps", "1", 0);
+
+		const QByteArray pipe = "pipe:" + QByteArray::number(fd);
+		const int ret = avformat_open_input(ifmt_ctx, pipe.constData(), av_find_input_format("rawvideo"), &opts);
+
+		av_dict_free(&opts);
+		// FFmpeg reads a duplicate of its own. This one goes, so that the
+		// socket is closed as soon as FFmpeg closes its copy - which is what
+		// stops the camera.
+		close(fd);
+
+		Q_UNUSED(ifmt)
+		Q_UNUSED(inputFormat)
+		return ret;
 	}
 
 	av_dict_set_int(&opts, "camera_index", cameraIndex, 0);

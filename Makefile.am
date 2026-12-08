@@ -59,6 +59,7 @@ EXTRA_DIST = 	iniparser/LICENSE \
 			android/package/AndroidManifest.xml \
 			android/package/src/im/picapica/client/PicaActivity.java \
 			android/package/src/im/picapica/client/PicaAudio.java \
+			android/package/src/im/picapica/client/PicaCamera.java \
 			android/package/src/im/picapica/client/PicaNotifications.java \
 			android/package/src/im/picapica/client/PicaService.java \
 			android/package/qt5/AndroidManifest.xml \
