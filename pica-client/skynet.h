@@ -157,6 +157,15 @@ private:
 
 	QMap<QByteArray, QList<QString> > msgqueues;
 	QMap<QByteArray, QList<QString> > sndfilequeues;
+	int start_sending_file(QByteArray to, struct PICA_c2c *chan, const QString &filepath);
+#ifdef Q_OS_ANDROID
+	// content:// documents being sent or received, per peer
+	QMap<QByteArray, class QFile *> content_files_in;
+	QMap<QByteArray, class QFile *> content_files_out;
+	int open_content_file(QByteArray peer_id, bool sending, const QString &uri);
+#endif
+	// Once a transfer is over; does nothing outside Android
+	void close_content_file(QByteArray peer_id, bool sending);
 	QMap<QByteArray, quint32> c2c_reconnect_timeouts;
 	// 0 unless waiting to connect to the nodes again
 	int nodelink_reconnect_timer_id;

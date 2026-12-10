@@ -54,6 +54,8 @@ static pthread_mutex_t *mt_locks;
 static int PICA_send_file_fragment(struct PICA_c2c *chn);
 static int PICA_sendfile_open_read(struct PICA_c2c *chn, const char *filename_utf8, uint64_t *file_size);
 static int PICA_recvfile_open_write(struct PICA_c2c *chn, const char *filename_utf8, unsigned int filenamesize);
+static int sendfile_request(struct PICA_c2c *chn, const char *filename, size_t namelen, uint64_t file_size);
+static int accept_file_request(struct PICA_c2c *chan);
 static int PICA_send_filecontrol(struct PICA_c2c *chan, int senderctl, int receiverctl);
 static int PICA_send_directc2caddrlist(struct PICA_c2c *chn);
 static int PICA_send_directc2cfailed(struct PICA_c2c *chn);
@@ -1450,7 +1452,6 @@ int PICA_deny_file(struct PICA_c2c *chan)
 
 int PICA_accept_file(struct PICA_c2c *chan, char *filename, unsigned int filenamesize)
 {
-	struct PICA_proto_msg *mp;
 	int ret;
 
 	if (chan->recvfilestate != PICA_CHANRECVFILESTATE_WAITACCEPT)
@@ -1461,6 +1462,32 @@ int PICA_accept_file(struct PICA_c2c *chan, char *filename, unsigned int filenam
 
 	if (ret != PICA_OK)
 		return ret;
+
+	return accept_file_request(chan);
+}
+
+#ifdef __ANDROID__
+int PICA_accept_file_fd(struct PICA_c2c *chan, int fd)
+{
+	if (chan->recvfilestate != PICA_CHANRECVFILESTATE_WAITACCEPT)
+	{
+		close(fd);
+		return PICA_ERRINVARG;
+	}
+
+	if (!(chan->recvfile_stream = fdopen(fd, "wb")))
+	{
+		close(fd);
+		return PICA_ERRFILEOPEN;
+	}
+
+	return accept_file_request(chan);
+}
+#endif
+
+static int accept_file_request(struct PICA_c2c *chan)
+{
+	struct PICA_proto_msg *mp;
 
 	mp = c2c_writebuf_push(chan, PICA_PROTO_ACCEPTEDFILE, PICA_PROTO_ACCEPTEDFILE_SIZE);
 
@@ -4491,7 +4518,6 @@ int PICA_send_msg(struct PICA_c2c *chn, char *buf, unsigned int len)
 
 int PICA_send_file(struct PICA_c2c *chn, const char *filepath)
 {
-	struct PICA_proto_msg *mp;
 	size_t namelen;
 	uint64_t file_size;
 	int ret;
@@ -4522,6 +4548,53 @@ int PICA_send_file(struct PICA_c2c *chn, const char *filepath)
 
 	if ((ret = PICA_sendfile_open_read(chn, filepath, &file_size)) != PICA_OK)
 		return ret;
+
+	return sendfile_request(chn, filename, namelen, file_size);
+}
+
+#ifdef __ANDROID__
+int PICA_send_file_fd(struct PICA_c2c *chn, int fd, const char *filename)
+{
+	size_t namelen;
+	uint64_t file_size;
+
+	if (chn->sendfilestate != PICA_CHANSENDFILESTATE_IDLE)
+	{
+		close(fd);
+		return PICA_ERRFILETRANSFERINPROGRESS;
+	}
+
+	namelen = filename ? strlen(filename) : 0;
+
+	if (namelen == 0 || namelen > PICA_PROTO_C2CMSG_MAXFILENAMESIZE
+	        || PICA_OK != validate_file_name(filename, namelen))
+	{
+		close(fd);
+		return PICA_ERRINVFILENAME;
+	}
+
+	if (!(chn->sendfile_stream = fdopen(fd, "rb")))
+	{
+		close(fd);
+		return PICA_ERRFILEOPEN;
+	}
+
+	if (fseeko(chn->sendfile_stream, 0, SEEK_END) != 0
+	        || (off_t)(file_size = ftello(chn->sendfile_stream)) < 0
+	        || fseeko(chn->sendfile_stream, 0, SEEK_SET) != 0)
+	{
+		fclose(chn->sendfile_stream);
+		chn->sendfile_stream = NULL;
+		return PICA_ERRFILEOPEN;
+	}
+
+	return sendfile_request(chn, filename, namelen, file_size);
+}
+#endif
+
+static int sendfile_request(struct PICA_c2c *chn, const char *filename, size_t namelen, uint64_t file_size)
+{
+	struct PICA_proto_msg *mp;
 
 	if ((mp = c2c_writebuf_push(chn, PICA_PROTO_SENDFILEREQUEST, namelen + 12)))
 	{

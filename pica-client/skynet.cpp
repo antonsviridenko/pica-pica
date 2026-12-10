@@ -31,6 +31,11 @@
 #include "settings.h"
 #include "directc2csettings.h"
 #include <time.h>
+#ifdef Q_OS_ANDROID
+#include <QFile>
+#include <QFileInfo>
+#include <fcntl.h>
+#endif
 
 SkyNet::SkyNet()
 	: nodes(nullptr), QObject(0), active_filetransfers(0)
@@ -854,6 +859,71 @@ void SkyNet::SendFile(QByteArray to, QString filepath)
 	                           Q_ARG(QByteArray, to), Q_ARG(QString, filepath));
 }
 
+#ifdef Q_OS_ANDROID
+// The Android file pickers return content:// URIs rather than paths, and the
+// C core can only fopen() paths. Qt opens these through the ContentResolver
+// and the core gets a duplicate of the descriptor.
+//
+// The QFile is kept open until the transfer is over: MediaProvider takes the
+// size of the document for its index when the descriptor it handed out is
+// closed. Closed right away, a received file is listed as empty - and
+// QFileInfo::size() on it, which reads that index, says 0 as well.
+int SkyNet::open_content_file(QByteArray peer_id, bool sending, const QString &uri)
+{
+	QFile *file = new QFile(uri);
+	int fd = -1;
+
+	close_content_file(peer_id, sending);
+
+	if (!file->open(sending ? QIODevice::ReadOnly : QIODevice::WriteOnly | QIODevice::Truncate)
+	        || (fd = fcntl(file->handle(), F_DUPFD_CLOEXEC, 0)) < 0)
+	{
+		qWarning() << "cannot open" << uri << ":" << file->errorString();
+		delete file;
+		return -1;
+	}
+
+	(sending ? content_files_out : content_files_in)[peer_id] = file;
+
+	return fd;
+}
+#endif
+
+void SkyNet::close_content_file(QByteArray peer_id, bool sending)
+{
+#ifdef Q_OS_ANDROID
+	delete (sending ? content_files_out : content_files_in).take(peer_id);
+#else
+	Q_UNUSED(peer_id);
+	Q_UNUSED(sending);
+#endif
+}
+
+int SkyNet::start_sending_file(QByteArray to, struct PICA_c2c *chan, const QString &filepath)
+{
+#ifdef Q_OS_ANDROID
+	if (filepath.startsWith("content:"))
+	{
+		// The document's display name - the URI itself ends in an id
+		QString name = QFileInfo(filepath).fileName();
+		int fd, ret;
+
+		if (name.isEmpty() || name == filepath)
+			name = filepath.section('/', -1);
+
+		if ((fd = open_content_file(to, true, filepath)) < 0)
+			return PICA_ERRFILEOPEN;
+
+		if ((ret = PICA_send_file_fd(chan, fd, name.toUtf8().constData())) != PICA_OK)
+			close_content_file(to, true);
+
+		return ret;
+	}
+#endif
+
+	return PICA_send_file(chan, filepath.toUtf8().data());
+}
+
 void SkyNet::do_SendFile(QByteArray to, QString filepath)
 {
 	int ret = PICA_OK;
@@ -863,12 +933,12 @@ void SkyNet::do_SendFile(QByteArray to, QString filepath)
 
 	if ( (iptr = find_active_chan(to)) )
 	{
-		ret = PICA_send_file(iptr, filepath.toUtf8().data());
+		ret = start_sending_file(to, iptr, filepath);
+
+		qDebug() << "sending file" << filepath << "returned" << ret;
 
 		if (ret != PICA_OK)
-		{
-			//show error somewhere somehow
-		}
+			emit_OutgoingFileIoError(to);
 
 
 		return;
@@ -911,12 +981,25 @@ void SkyNet::do_AcceptFile(QByteArray from, QString filepath)
 
 	if ( (iptr = find_active_chan(from)) )
 	{
-		ret = PICA_accept_file(iptr, filepath.toUtf8().data(), filepath.toUtf8().size());
+#ifdef Q_OS_ANDROID
+		if (filepath.startsWith("content:"))
+		{
+			int fd = open_content_file(from, false, filepath);
 
-		qDebug() << "PICA_accept_file(" << filepath.toUtf8().data() << ", " << filepath.toUtf8().size() << ") returned " << ret << "\n";
+			ret = fd < 0 ? PICA_ERRFILEOPEN : PICA_accept_file_fd(iptr, fd);
+		}
+		else
+#endif
+			ret = PICA_accept_file(iptr, filepath.toUtf8().data(), filepath.toUtf8().size());
+
+		qDebug() << "accepting file to" << filepath << "returned" << ret;
+
 		if (ret != PICA_OK)
 		{
-			//show error somewhere somehow
+			// Tell the sender, which otherwise waits for an answer forever
+			PICA_deny_file(iptr);
+			close_content_file(from, false);
+			emit_IncomingFileIoError(from);
 		}
 		else
 			active_filetransfers_up(from, false);
@@ -1013,6 +1096,7 @@ void SkyNet::do_CancelFile(QByteArray peer_id, bool cancel_sending)
 	if ( (iptr = find_active_chan(peer_id)) )
 	{
 		ret = PICA_cancel_file(iptr, (int)cancel_sending );
+		close_content_file(peer_id, cancel_sending);
 
 		if (ret != PICA_OK)
 		{
@@ -1330,11 +1414,12 @@ void SkyNet::flush_queues(QByteArray to)
 			///////// files
 			while (!sndfilequeues[to].empty())
 			{
-				ret = PICA_send_file(chan, sndfilequeues[to].first().toUtf8().data());
+				ret = start_sending_file(to, chan, sndfilequeues[to].first());
 
 				if (ret != PICA_OK)
 				{
-					//report error somehow
+					emit_OutgoingFileIoError(to);
+					sndfilequeues[to].removeFirst();
 					break;
 				}
 
@@ -1611,6 +1696,8 @@ void SkyNet::c2c_closed_cb(const unsigned char *peer_id, int reason)
 	qDebug() << "c2c closed (" << QByteArray((const char*)peer_id, PICA_ID_SIZE).toBase64()
 	         << ", error_code =" << reason << ")\n";
 
+	skynet->close_content_file(QByteArray((const char*)peer_id, PICA_ID_SIZE), false);
+	skynet->close_content_file(QByteArray((const char*)peer_id, PICA_ID_SIZE), true);
 	skynet->emit_c2cClosed(QByteArray((const char*)peer_id, PICA_ID_SIZE));
 	skynet->emit_ConnectionStatusUpdated(QByteArray((const char*)peer_id, PICA_ID_SIZE), QString(tr("Disconnected")));
 	/* a call carried by this connection cannot continue */
@@ -1683,11 +1770,13 @@ void SkyNet::file_control(const unsigned char *peer_id, unsigned int sender_cmd,
 
 		case PICA_PROTO_FILECONTROL_CANCEL:
 			skynet->active_filetransfers_down(QByteArray((const char *)peer_id, PICA_ID_SIZE), false);
+			skynet->close_content_file(QByteArray((const char *)peer_id, PICA_ID_SIZE), false);
 			skynet->emit_IncomingFileCancelled(QByteArray((const char *)peer_id, PICA_ID_SIZE));
 			break;
 
 		case PICA_PROTO_FILECONTROL_IOERROR:
 			skynet->active_filetransfers_down(QByteArray((const char *)peer_id, PICA_ID_SIZE), false);
+			skynet->close_content_file(QByteArray((const char *)peer_id, PICA_ID_SIZE), false);
 			skynet->emit_IncomingFileIoError(QByteArray((const char *)peer_id, PICA_ID_SIZE));
 			break;
 		}
@@ -1708,11 +1797,13 @@ void SkyNet::file_control(const unsigned char *peer_id, unsigned int sender_cmd,
 
 		case PICA_PROTO_FILECONTROL_CANCEL:
 			skynet->active_filetransfers_down(QByteArray((const char *)peer_id, PICA_ID_SIZE), true);
+			skynet->close_content_file(QByteArray((const char *)peer_id, PICA_ID_SIZE), true);
 			skynet->emit_OutgoingFileCancelled(QByteArray((const char *)peer_id, PICA_ID_SIZE));
 			break;
 
 		case PICA_PROTO_FILECONTROL_IOERROR:
 			skynet->active_filetransfers_down(QByteArray((const char *)peer_id, PICA_ID_SIZE), true);
+			skynet->close_content_file(QByteArray((const char *)peer_id, PICA_ID_SIZE), true);
 			skynet->emit_OutgoingFileIoError(QByteArray((const char *)peer_id, PICA_ID_SIZE));
 			break;
 		}
@@ -1724,6 +1815,8 @@ void SkyNet::file_finished(const unsigned char *peer_id, int sending)
 	qDebug() << "file_finished callback\n";
 
 	skynet->active_filetransfers_down(QByteArray((const char *)peer_id, PICA_ID_SIZE), sending);
+	// the core has closed its copy of the descriptor by now
+	skynet->close_content_file(QByteArray((const char *)peer_id, PICA_ID_SIZE), sending);
 
 	if (sending)
 		skynet->emit_OutgoingFileFinished(QByteArray((const char *)peer_id, PICA_ID_SIZE));
