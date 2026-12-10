@@ -19,6 +19,7 @@
 
 #include <QObject>
 #include <QMap>
+#include <QPointer>
 #include "dialogs/filetransferdialog.h"
 
 class FileTransferController : public QObject
@@ -31,8 +32,11 @@ signals:
 
 private:
 
-	QMap<QByteArray, FileTransferDialog*> ftdialogs_in;
-	QMap<QByteArray, FileTransferDialog*> ftdialogs_out;
+	// A dialog in a final state deletes itself when the user closes it,
+	// which can happen while it is still listed here (denied by peer, or
+	// any path that misses the removal), so hold them through QPointer.
+	QMap<QByteArray, QPointer<FileTransferDialog> > ftdialogs_in;
+	QMap<QByteArray, QPointer<FileTransferDialog> > ftdialogs_out;
 
 	QMap<QByteArray, QString> fnames;
 
