@@ -446,7 +446,8 @@ ANDROID_APP_LIBRARY = $(ANDROID_BUILD_DIR)/libs/$(ANDROID_ABI)/libpica-client_$(
 # the size of pica-client's library with each rebuild - so the previous one
 # goes first.
 ANDROIDDEPLOYQT_RUN = rm -f $(ANDROID_BUILD_DIR)/build/outputs/apk/*/*.apk && \
-	JAVA_HOME='$(JAVA_HOME)' $(ANDROIDDEPLOYQT) \
+	gradle_user_home='$(GRADLE_USER_HOME)' && \
+	JAVA_HOME='$(JAVA_HOME)' GRADLE_USER_HOME="$${gradle_user_home:-$$HOME/.gradle}" $(ANDROIDDEPLOYQT) \
 	--input android/deployment-settings.json --output $(ANDROID_BUILD_DIR) \
 	--android-platform $(ANDROID_PLATFORM) --jdk '$(JAVA_HOME)' --gradle
 

@@ -90,6 +90,7 @@ by sdkmanager itself.
 android/
 ├── distfiles/              downloaded source archives
 ├── sdk/                    Android SDK: cmdline-tools, ndk, platforms, build-tools
+├── gradle-home/            Gradle's cache: Gradle itself, the Android Gradle plugin
 ├── build/<abi>/            build trees, removed after each successful build
 └── prefix/
     ├── host/qt/            host Qt: moc, uic, rcc, androiddeployqt

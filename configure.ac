@@ -595,6 +595,7 @@ AC_ARG_VAR([QT_ANDROID_DIR], [Qt for Android installation for this ABI])
 AC_ARG_VAR([QT_HOST_DIR], [host Qt of the same version, with androiddeployqt (Qt 5: the Qt for Android itself)])
 AC_ARG_VAR([ANDROID_TARGET_SDK], [Android API level the APK targets, by default ANDROID_PLATFORM's])
 AC_ARG_VAR([JAVA_HOME], [JDK for Gradle, 21 or newer])
+AC_ARG_VAR([GRADLE_USER_HOME], [Gradle's cache, with the Android Gradle plugin (default: ~/.gradle)])
 
 AS_IF([test "x$TARGET_OS" = xandroid && test "x$PICA_CLIENT_ENABLED" = xyes], [
 	#ANDROID_NDK_TRIPLE: the name of the ABI's directories in the NDK, which

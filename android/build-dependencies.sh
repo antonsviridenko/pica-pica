@@ -77,6 +77,7 @@
 #                                Android CLI.
 #   JAVA_HOME                    the JDK to use, 21 or newer. Taken from javac
 #                                in PATH when not set.
+#   GRADLE_USER_HOME             Gradle's cache, android/gradle-home by default
 #   JOBS                         parallel jobs, default $(nproc)
 #
 # (c) Copyright  2012 - 2026 Anton Sviridenko
@@ -225,6 +226,11 @@ else
 	prefix_dir=$android_dir/prefix
 fi
 sdk_root=${ANDROID_SDK_ROOT:-$android_dir/sdk}
+# Gradle's own home: the Gradle distribution Qt's wrapper downloads, and the
+# Android Gradle plugin and everything it needs, which Qt's offline build and
+# "make apk" read. Kept here rather than in ~/.gradle like the rest.
+GRADLE_USER_HOME=${GRADLE_USER_HOME:-$android_dir/gradle-home}
+export GRADLE_USER_HOME
 ndk_root=$sdk_root/ndk/$ANDROID_NDK_VERSION
 toolchain_dir=$ndk_root/toolchains/llvm/prebuilt/linux-x86_64
 host_qt_prefix=$prefix_dir/host/qt
@@ -899,6 +905,22 @@ function build_qtbase {
 	rm -rf "$obj" "$abi_prefix/qt"
 	mkdir -p "$obj"
 
+	# Qt builds its Java parts with Gradle offline and only checks that the
+	# Android Gradle plugin and what it needs are in the Gradle cache
+	# (GRADLE_USER_HOME). Fill the cache first with Qt's own resolve action, for every
+	# Gradle project in qtbase; once cached this needs no network.
+	local project
+	for project in src/android/jar src/network/android/jar src/plugins/networkinformation/android/jar
+	do
+		cmake -E env "ANDROID_SDK_ROOT=$sdk_root" cmake \
+			-DACTION_RESOLVE_GRADLE=ON \
+			"-DQT_ROOT_DIR=$src" \
+			"-DGRADLE_PROJECT_DIR=$src/$project" \
+			-DGRADLE_BUILD_VARIANT=Release \
+			"-DQT_ANDROID_SDK_BUILD_TOOLS_REVISION=$ANDROID_BUILD_TOOLS_VERSION" \
+			-P "$src/cmake/QtSetupAndroid.cmake"
+	done
+
 	# Qt's own TLS backend is left out: pica-client does TLS with OpenSSL
 	# directly and never through QtNetwork. The Java side is compiled for 17,
 	# which is what the Gradle template androiddeployqt packages with expects.
@@ -1167,6 +1189,7 @@ ANDROID_TRIPLE='$triple'
 QT_ANDROID_DIR='$abi_prefix/qt'
 QT_HOST_DIR='$qt_host_dir'
 JAVA_HOME='$JAVA_HOME'
+GRADLE_USER_HOME='$GRADLE_USER_HOME'
 $qt_settings
 EOF
 }
