@@ -24,6 +24,7 @@
 #include <QList>
 #include <QMessageBox>
 #include <QPointer>
+#include <QtMath>
 #include <QScreen>
 #include <QTimer>
 #include <QWidget>
@@ -39,6 +40,15 @@ public:
 	{
 		connect(qApp, &QGuiApplication::focusWindowChanged, this, [this](QWindow *window) {
 			focusWindowChanged(window);
+		});
+
+		QInputMethod *inputMethod = QGuiApplication::inputMethod();
+
+		connect(inputMethod, &QInputMethod::visibleChanged, this, [this]() {
+			fitAllToScreenLater();
+		});
+		connect(inputMethod, &QInputMethod::keyboardRectangleChanged, this, [this]() {
+			fitAllToScreenLater();
 		});
 	}
 
@@ -63,17 +73,37 @@ protected:
 
 		if ((event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease)
 		    && static_cast<QKeyEvent *>(event)->key() == Qt::Key_Back
-		    && watched->isWidgetType() && static_cast<QWidget *>(watched)->isWindow())
+		    && watched->isWidgetType())
 		{
-			// Reaching the window itself, the Back key was not taken by any
-			// widget in it
-			QWidget *window = static_cast<QWidget *>(watched);
+			QWidget *widget = static_cast<QWidget *>(watched);
 
-			if (closesOnBack(window))
+			// A press goes to the focus widget first, then up to the window
+			if (event->type() == QEvent::KeyPress && !widget->isWindow())
+				backClosing_ = nullptr;
+
+			if (event->type() == QEvent::KeyPress && widget->isWindow())
 			{
-				if (event->type() == QEvent::KeyRelease)
-					closeLater(window);
+				// Reaching the window itself, the Back key was not taken by
+				// any widget in it
+				if (closesOnBack(widget))
+				{
+					backClosing_ = widget;
+					event->accept();
+					return true;
+				}
+			}
+			else if (event->type() == QEvent::KeyRelease && backClosing_
+			         && widget->window() == backClosing_)
+			{
+				// The release of a Back key whose press closes the window is
+				// taken before any widget in it sees it. A text field does
+				// not take a Back press, but asks for the keyboard on any key
+				// release: Qt's plugin shows it a moment later, after the
+				// window has gone, over the window under it.
+				QWidget *window = backClosing_;
 
+				backClosing_ = nullptr;
+				closeLater(window);
 				event->accept();
 				return true;
 			}
@@ -103,6 +133,15 @@ protected:
 			}
 		}
 
+		if (event->type() == QEvent::Resize && !fitting_ && watched->isWidgetType())
+		{
+			QWidget *widget = static_cast<QWidget *>(watched);
+
+			if (widget->isWindow() && widget->isVisible() && shown_.contains(widget)
+			    && !qobject_cast<QMessageBox *>(widget))
+				fitToScreenLater(widget);
+		}
+
 		return QObject::eventFilter(watched, event);
 	}
 
@@ -128,20 +167,141 @@ private:
 	// is given it here. The state matters as well: the Android screen resizes
 	// the windows that have it when its available area changes, on rotation
 	// say.
+	//
+	// While the on-screen keyboard is up, the window is fitted to the part of
+	// the screen above it instead, so that the field being typed into, and
+	// the buttons under it, are not behind the keyboard. Qt 5 has Android
+	// resize the app for that: the available area itself shrinks, and the
+	// windows maximized to it shrink along. Qt 6 draws edge to edge - Android
+	// 15 enforces it - and its available area stays the whole screen, with
+	// the keyboard over its bottom. A maximized window there always fills the
+	// whole screen - the plugin sizes the Android view of a maximized window
+	// to the screen whatever its geometry - so the window above the keyboard
+	// is not maximized, given the geometry instead.
 	static void fitToScreen(QWidget *widget)
 	{
 		if (!widget->screen())
 			return;
 
 		const QRect available = widget->screen()->availableGeometry();
+		const QRect target = fittedGeometry(widget);
 
 		// A minimum size set for a desktop - the certificate viewer's 640
 		// pixels, say - can be more than a phone has, and would push the
 		// window past the screen edge
-		widget->setMinimumSize(widget->minimumSize().boundedTo(available.size()));
+		widget->setMinimumSize(widget->minimumSize().boundedTo(target.size()));
 
-		widget->setWindowState(widget->windowState() | Qt::WindowMaximized);
-		widget->setGeometry(available);
+		Qt::WindowStates state = widget->windowState();
+
+		if (target == available)
+			state |= Qt::WindowMaximized;
+		else
+			state &= ~Qt::WindowMaximized;
+
+		widget->setWindowState(state);
+
+		// The QWindow too: the QWidget drops the maximized state on a resize
+		// without passing that on, so it can say the window is not maximized
+		// while the QWindow, which the plugin goes by, still has it - and
+		// setWindowState() above, seeing no change, passes nothing on either
+		if (QWindow *window = widget->windowHandle())
+			window->setWindowStates(state);
+
+		widget->setGeometry(target);
+
+		// Growing the window back to the whole screen is such a resize, too
+		if (widget->windowState() != state)
+			widget->setWindowState(state);
+	}
+
+	// The geometry fitToScreen() gives the window: the screen's available
+	// area, less what the on-screen keyboard covers of it
+	static QRect fittedGeometry(QWidget *widget)
+	{
+		QScreen *screen = widget->screen();
+		QRect available = screen->availableGeometry();
+		QInputMethod *inputMethod = QGuiApplication::inputMethod();
+
+		if (inputMethod->isVisible())
+		{
+			// In the device pixels of the screen, Qt's Android plugin not
+			// scaling it
+			const int keyboardTop = qFloor(inputMethod->keyboardRectangle().top()
+			                               / screen->devicePixelRatio());
+
+			if (keyboardTop > available.top() && keyboardTop <= available.bottom())
+				available.setBottom(keyboardTop - 1);
+		}
+
+		return available;
+	}
+
+	static bool isFitted(QWidget *widget)
+	{
+		const QRect target = fittedGeometry(widget);
+		const bool maximize = target == widget->screen()->availableGeometry();
+		const QWindow *window = widget->windowHandle();
+
+		return widget->geometry() == target
+		       && bool(widget->windowState() & Qt::WindowMaximized) == maximize
+		       && (!window || bool(window->windowStates() & Qt::WindowMaximized) == maximize);
+	}
+
+	// A shown window resized by its own code - a dialog calling adjustSize()
+	// as rows of it appear or go, like the passphrase fields of the new
+	// account dialog, or the call window growing for the video - stops being
+	// maximized: QWidget drops the state on any resize it did not make
+	// itself. The window shrinks to its size hint at the bottom of the
+	// screen, and on Qt 6 it stops taking taps too: the plugin draws it at
+	// the new geometry, but the Android view behind it, which gets the
+	// touches, keeps the full screen one, so every tap lands somewhere else
+	// in the window - mostly outside of it. Such a window is fitted to the
+	// screen again, once the code resizing it is done.
+	void fitToScreenLater(QWidget *widget)
+	{
+		QPointer<QWidget> guarded(widget);
+
+		QTimer::singleShot(0, this, [this, guarded]() {
+			if (guarded)
+				fitIfNeeded(guarded);
+		});
+	}
+
+	// The keyboard coming up, going away or changing its height: every
+	// window is fitted to the screen again. Once for all the reports of one
+	// change.
+	void fitAllToScreenLater()
+	{
+		if (fitAllPending_)
+			return;
+
+		fitAllPending_ = true;
+
+		QTimer::singleShot(0, this, [this]() {
+			fitAllPending_ = false;
+			shown_.removeAll(nullptr);
+
+			const QList<QPointer<QWidget>> shown = shown_;
+
+			for (const QPointer<QWidget> &widget : shown)
+			{
+				if (widget)
+					fitIfNeeded(widget);
+			}
+		});
+	}
+
+	void fitIfNeeded(QWidget *widget)
+	{
+		if (!widget->isVisible() || !widget->screen() || qobject_cast<QMessageBox *>(widget)
+		    || isFitted(widget))
+			return;
+
+		// The window's own Resize events from fitting it are no reason to
+		// fit it again
+		fitting_ = true;
+		fitToScreen(widget);
+		fitting_ = false;
 	}
 
 	// The window Qt takes for the active one gets the key presses - the Back
@@ -188,9 +348,11 @@ private:
 	// the accounts window: leaving the app from there is what Back should
 	// do.
 	//
-	// The call window is not closed either: that hangs up, and Back is too
-	// easily pressed by mistake to end a call with. The app goes to the
-	// background with the call going on, as from the main window.
+	// The call window is not closed: that hangs up, and Back is too easily
+	// pressed by mistake to end a call with. It is hidden instead, the call
+	// going on, and the window under it comes up. Calling the contact - any
+	// contact - from the contact list shows it again while the call lasts:
+	// AudioVideoCallController::start_call() does not start a second call.
 	bool closesOnBack(QWidget *window)
 	{
 		shown_.removeAll(nullptr);
@@ -198,8 +360,12 @@ private:
 		const Qt::WindowType type = window->windowType();
 
 		return (type == Qt::Window || type == Qt::Dialog)
-		       && shown_.contains(window) && shown_.first() != window
-		       && !window->inherits("CallWindow");
+		       && shown_.contains(window) && shown_.first() != window;
+	}
+
+	static bool hidesOnBack(QWidget *window)
+	{
+		return window->inherits("CallWindow");
 	}
 
 	// After the key event: closing a window - deleting it, for a chat window
@@ -209,7 +375,12 @@ private:
 		QPointer<QWidget> guarded(window);
 
 		QTimer::singleShot(0, this, [guarded]() {
-			if (guarded)
+			if (!guarded)
+				return;
+
+			if (hidesOnBack(guarded))
+				guarded->hide();
+			else
 				guarded->close();
 		});
 	}
@@ -231,6 +402,15 @@ private:
 
 	// The top-level windows shown and not hidden since, the most recent last
 	QList<QPointer<QWidget>> shown_;
+
+	// Set while fitIfNeeded() fits a window
+	bool fitting_ = false;
+
+	// fitAllToScreenLater() has a fit of all windows queued
+	bool fitAllPending_ = false;
+
+	// The window a Back key press went to unhandled, closed on its release
+	QPointer<QWidget> backClosing_;
 };
 
 } // namespace
