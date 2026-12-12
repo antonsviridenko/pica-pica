@@ -24,6 +24,7 @@
 #include "../PICA_client.h"
 #include "skynet.h"
 #include "openssllib.h"
+#include "picaactioncenter.h"
 #include <QMessageBox>
 #include <QApplication>
 #include <cstring>
@@ -40,6 +41,7 @@ AccountsWindow::AccountsWindow(QWidget *parent) :
 	bt_registernew = new QPushButton(tr("Create New Account..."));
 	bt_addimport = new QPushButton(tr("Add (Import) Existing Account..."));
 	bt_delete = new QPushButton(tr("Delete Account"));
+	bt_exit = new QPushButton(tr("Exit"));
 
 	{
 		QFont f;
@@ -55,11 +57,14 @@ AccountsWindow::AccountsWindow(QWidget *parent) :
 		cb_accounts->setFont(f);
 	}
 
-	layout->addWidget(cb_accounts);
-	layout->addWidget(bt_login);
-	layout->addWidget(bt_registernew);
-	layout->addWidget(bt_addimport);
-	layout->addWidget(bt_delete);
+	// The account selector and the buttons share all the height the window
+	// has, equally
+	foreach (QWidget *w, QList<QWidget *>() << cb_accounts << bt_login << bt_registernew
+	         << bt_addimport << bt_delete << bt_exit)
+	{
+		w->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
+		layout->addWidget(w, 1);
+	}
 
 	QWidget *central = new QWidget(this);
 	setCentralWidget(central);
@@ -72,6 +77,7 @@ AccountsWindow::AccountsWindow(QWidget *parent) :
 	connect(bt_registernew, SIGNAL(clicked()), this, SLOT(register_click()));
 	connect(bt_addimport, SIGNAL(clicked()), this, SLOT(add_click()));
 	connect(bt_delete, SIGNAL(clicked()), this, SLOT(delete_click()));
+	connect(bt_exit, SIGNAL(clicked()), action_center->ExitAct(), SLOT(trigger()));
 
 	LoadAccounts();
 }
