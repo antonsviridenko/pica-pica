@@ -16,7 +16,9 @@
 */
 #include "androidwindows.h"
 
+#include <QAbstractButton>
 #include <QApplication>
+#include <QInputMethod>
 #include <QEvent>
 #include <QKeyEvent>
 #include <QList>
@@ -43,6 +45,22 @@ public:
 protected:
 	bool eventFilter(QObject *watched, QEvent *event) override
 	{
+		// A tap on a button does not take the focus, as on Android itself.
+		// Moving the focus off a text field hides the keyboard, and the
+		// window, resized to the space above the keyboard, grows back to
+		// full height before the finger is lifted: the layout moves the
+		// button away from under it - OK in a dialog drops to the bottom of
+		// the screen - and the release outside the button is no click. The
+		// focus change used to commit what the keyboard was still composing,
+		// so the press does that instead.
+		if (QAbstractButton *button = qobject_cast<QAbstractButton *>(watched))
+		{
+			if (event->type() == QEvent::Polish && (button->focusPolicy() & Qt::ClickFocus))
+				button->setFocusPolicy(Qt::TabFocus);
+			else if (event->type() == QEvent::MouseButtonPress)
+				QGuiApplication::inputMethod()->commit();
+		}
+
 		if ((event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease)
 		    && static_cast<QKeyEvent *>(event)->key() == Qt::Key_Back
 		    && watched->isWidgetType() && static_cast<QWidget *>(watched)->isWindow())
