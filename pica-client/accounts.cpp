@@ -15,6 +15,7 @@
 	along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 #include "accounts.h"
+#include "../PICA_client.h"
 #include <QFile>
 
 Accounts::AccountRecord Accounts::current_account;
@@ -144,4 +145,18 @@ bool Accounts::CheckFiles(AccountRecord &acc, QString &error_string)
 	}
 
 	return true;
+}
+
+// Read through QFile, not by the C core: the Android file pickers return
+// content:// URIs, which only Qt can open
+QByteArray Accounts::IdFromCertFile(const QString &cert_file)
+{
+	QFile f(cert_file);
+	QByteArray id(PICA_ID_SIZE, 0);
+
+	if (!f.open(QIODevice::ReadOnly)
+	        || !PICA_get_id_from_cert_string(f.readAll().constData(), (unsigned char *)id.data()))
+		return QByteArray();
+
+	return id;
 }

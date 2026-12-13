@@ -44,6 +44,8 @@ public:
 	QString GetLastError();
 
 	static bool CheckFiles(AccountRecord& acc, QString &error_string);
+	// Empty if the file cannot be read or holds no valid certificate
+	static QByteArray IdFromCertFile(const QString &cert_file);
 
 	static AccountRecord &GetCurrentAccount();
 	static void SetCurrentAccount(AccountRecord &rec);

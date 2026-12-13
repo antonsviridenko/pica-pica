@@ -139,12 +139,9 @@ void AccountsWindow::login_click()
 
 void AccountsWindow::CreateAccount(QString CertFilename, QString PkeyFilename, bool copyfiles)
 {
-	QByteArray id(PICA_ID_SIZE, 0);
-	int ret;
+	QByteArray id = Accounts::IdFromCertFile(CertFilename);
 
-	ret = PICA_get_id_from_cert_file(CertFilename.toUtf8().constData(), (unsigned char*)id.data());
-
-	if (0 == ret)
+	if (id.isEmpty())
 	{
 		QMessageBox mbx;
 		mbx.setText("Invalid certificate");
