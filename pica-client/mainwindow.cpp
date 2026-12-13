@@ -152,7 +152,9 @@ void MainWindow::createContactToolBar()
 	// Buttons for the contact list's actions on the selected contact, showing
 	// the actions' emoji icon texts, big enough to be tapped with a finger
 	QAction *acts[] = {contact_list->startchatAct, contact_list->startcallAct,
-	                   contact_list->sendfileAct, contact_list->delcontactAct};
+	                   contact_list->sendfileAct, contact_list->copyidAct,
+	                   contact_list->viewcertAct, contact_list->delcontactAct,
+	                   contact_list->movetoblacklistAct};
 
 	contact_tools = new QToolBar;
 	contact_tools->setToolButtonStyle(Qt::ToolButtonTextOnly);

@@ -63,8 +63,10 @@ ContactListWidget::ContactListWidget(QWidget *parent) :
 	showidAct = new QAction(tr("Show Pica Pica &ID"), this);
 	connect(showidAct, SIGNAL(triggered()), this, SLOT(show_id()));
 
-	// The text names the contact, see contextMenuEvent()
+	// The text names the contact, see contextMenuEvent(); the tool tip is
+	// what the toolbar button shows
 	copyidAct = new QAction(this);
+	copyidAct->setToolTip(tr("Copy Contact's ID"));
 	connect(copyidAct, SIGNAL(triggered()), this, SLOT(copy_id()));
 
 	sendfileAct = new QAction(tr("Send &File"), this);
@@ -85,7 +87,10 @@ ContactListWidget::ContactListWidget(QWidget *parent) :
 	startchatAct->setIconText("💬");
 	startcallAct->setIconText("📞");
 	sendfileAct->setIconText("📤");
+	copyidAct->setIconText("📋");
+	viewcertAct->setIconText("📜");
 	delcontactAct->setIconText("➖");
+	movetoblacklistAct->setIconText("⛔");
 
 	connect(this, SIGNAL(itemDoubleClicked(QListWidgetItem*)), this, SLOT(start_chat()));
 	connect(this, SIGNAL(itemSelectionChanged()), this, SLOT(update_contact_actions()));
@@ -276,6 +281,11 @@ void ContactListWidget::update_contact_actions()
 	startchatAct->setEnabled(contact_selected);
 	startcallAct->setEnabled(contact_selected);
 	sendfileAct->setEnabled(contact_selected);
+	copyidAct->setEnabled(contact_selected);
+	viewcertAct->setEnabled(contact_selected);
+	// "Show Blacklisted Contacts" lists the blacklisted ones too
+	movetoblacklistAct->setEnabled(contact_selected
+	                               && currentRecord().type != Contacts::blacklisted);
 }
 
 void ContactListWidget::del_contact()
@@ -394,6 +404,16 @@ void ContactListWidget::move_to_blacklist()
 	const Contacts::ContactRecord rec = currentRecord();
 
 	if (rec.id.isEmpty())
+		return;
+
+	QMessageBox mbx;
+	mbx.setText(tr("Are you sure you want to move user \"%1\" to the blacklist?").arg(currentItem()->text()));
+	mbx.setIcon(QMessageBox::Question);
+	mbx.addButton(QMessageBox::Yes);
+	mbx.addButton(QMessageBox::No);
+	mbx.setDefaultButton(QMessageBox::No);
+
+	if (QMessageBox::Yes != mbx.exec())
 		return;
 
 	storage->SetContactType(rec.id, Contacts::blacklisted);
