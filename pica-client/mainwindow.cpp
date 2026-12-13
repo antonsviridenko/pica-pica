@@ -180,6 +180,18 @@ void MainWindow::createContactToolBar()
 			dimmed->setEnabled(!act->isEnabled());
 		});
 	}
+
+	// The call button is green while there is a contact to call, in the call
+	// window's colours. Native styles ignore a background-color unless the
+	// border comes from the style sheet too; a disabled button matches none of
+	// the rules and keeps the native look. A style sheet stops the toolbar's
+	// font from reaching the button, so the button is given it directly.
+	QWidget *call_button = contact_tools->widgetForAction(contact_list->startcallAct);
+	call_button->setStyleSheet(
+	    "QToolButton:enabled { background-color: #2e9e3e; border: 1px solid #237a30; border-radius: 4px; }"
+	    "QToolButton:enabled:hover { background-color: #36b548; }"
+	    "QToolButton:enabled:pressed { background-color: #237a30; }");
+	call_button->setFont(emoji_font);
 }
 
 void MainWindow::show_notifications()
