@@ -30,6 +30,8 @@
 #include <QContextMenuEvent>
 #include <QInputDialog>
 #include <QTimer>
+#include <QClipboard>
+#include <QGuiApplication>
 
 ContactListWidget::ContactListWidget(QWidget *parent) :
 	QListWidget(parent)
@@ -60,6 +62,10 @@ ContactListWidget::ContactListWidget(QWidget *parent) :
 
 	showidAct = new QAction(tr("Show Pica Pica &ID"), this);
 	connect(showidAct, SIGNAL(triggered()), this, SLOT(show_id()));
+
+	// The text names the contact, see contextMenuEvent()
+	copyidAct = new QAction(this);
+	connect(copyidAct, SIGNAL(triggered()), this, SLOT(copy_id()));
 
 	sendfileAct = new QAction(tr("Send &File"), this);
 	connect(sendfileAct, SIGNAL(triggered()), this, SLOT(send_file()));
@@ -113,6 +119,14 @@ void ContactListWidget::contextMenuEvent(QContextMenuEvent *event)
 		menu.addAction(startcallAct);
 		menu.addAction(viewcertAct);
 		menu.addAction(showidAct);
+
+		// The name is empty until the contact's certificate arrives; a lone &
+		// in it would turn into a mnemonic
+		QString name = wgitem_to_recs.value(this->itemAt(event->pos())).name;
+		copyidAct->setText(name.isEmpty() ? tr("C&opy This Contact's ID 📋")
+		                   : tr("C&opy %1's ID 📋").arg(name.replace('&', "&&")));
+		menu.addAction(copyidAct);
+
 		menu.addAction(sendfileAct);
 
 		if (wgitem_to_recs.value(this->itemAt(event->pos())).type == Contacts::blacklisted)
@@ -355,6 +369,14 @@ void ContactListWidget::show_id()
 
 	ShowPicaIdDialog d(rec.name, rec.id, tr("Contact's ID"));
 	d.exec();
+}
+
+void ContactListWidget::copy_id()
+{
+	const Contacts::ContactRecord rec = currentRecord();
+
+	if (!rec.id.isEmpty())
+		QGuiApplication::clipboard()->setText(rec.id.toBase64());
 }
 
 void ContactListWidget::Reload()

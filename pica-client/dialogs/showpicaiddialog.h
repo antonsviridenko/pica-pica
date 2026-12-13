@@ -20,6 +20,7 @@
 #include <QDialog>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QToolButton>
 #include <QLabel>
 #include <QString>
 #include <QByteArray>
@@ -32,10 +33,12 @@ public:
 
 private slots:
 	void Ok();
+	void Copy();
 
 private:
 	QLabel *lbname_;
 	QLineEdit *picaid_;
+	QToolButton *btcopy_;
 #ifdef HAVE_QRCODE
 	QLabel *qrcode_ = nullptr;
 #endif

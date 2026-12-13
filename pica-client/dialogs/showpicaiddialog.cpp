@@ -16,6 +16,9 @@
 */
 #include "showpicaiddialog.h"
 #include <QVBoxLayout>
+#include <QHBoxLayout>
+#include <QClipboard>
+#include <QGuiApplication>
 #include <QFontMetrics>
 #include <QStyle>
 #include <QPixmap>
@@ -46,12 +49,20 @@ ShowPicaIdDialog::ShowPicaIdDialog(QString name, QByteArray id, QString caption,
 	picaid_->setSelection(0, picaid_->text().size());
 	picaid_->setMinimumWidth(picaid_->fontMetrics().horizontalAdvance(picaid_->text()) + 16 + 2 * picaid_->style()->pixelMetric(QStyle::PM_DefaultFrameWidth));
 
+	btcopy_ = new QToolButton();
+	btcopy_->setText("📋");
+	btcopy_->setToolTip(tr("Copy the ID to the clipboard"));
+
 	btok_ = new QPushButton(tr("OK"));
 	btok_->setDefault(true);
 	btok_->setMaximumWidth(btok_->fontMetrics().horizontalAdvance(btok_->text()) * 3 / 2 + 2 * btok_->style()->pixelMetric(QStyle::PM_ButtonMargin));
 
+	QHBoxLayout *idrow = new QHBoxLayout();
+	idrow->addWidget(picaid_);
+	idrow->addWidget(btcopy_);
+
 	layout->addWidget(lbname_);
-	layout->addWidget(picaid_);
+	layout->addLayout(idrow);
 
 #ifdef HAVE_QRCODE
 	// The same text the line above shows, for another Pica Pica to read with
@@ -76,9 +87,15 @@ ShowPicaIdDialog::ShowPicaIdDialog(QString name, QByteArray id, QString caption,
 	layout->addWidget(btok_, 0, Qt::AlignHCenter);
 
 	connect(btok_, SIGNAL(clicked()), this, SLOT(Ok()));
+	connect(btcopy_, SIGNAL(clicked()), this, SLOT(Copy()));
 }
 
 void ShowPicaIdDialog::Ok()
 {
 	done(0);
+}
+
+void ShowPicaIdDialog::Copy()
+{
+	QGuiApplication::clipboard()->setText(picaid_->text());
 }

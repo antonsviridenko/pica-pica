@@ -39,6 +39,7 @@ public:
 	QAction *startcallAct;
 	QAction *viewcertAct;
 	QAction *showidAct;
+	QAction *copyidAct;
 	QAction *sendfileAct;
 	QAction *showblacklistAct;
 	QAction *movetoblacklistAct;
@@ -78,6 +79,7 @@ private slots:
 	void start_call();
 	void view_cert();
 	void show_id();
+	void copy_id();
 	void send_file();
 	void show_blacklist(bool checked);
 	void move_to_blacklist();
