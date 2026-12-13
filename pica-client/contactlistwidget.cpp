@@ -29,6 +29,7 @@
 #include <QMessageBox>
 #include <QContextMenuEvent>
 #include <QInputDialog>
+#include <QLabel>
 #include <QTimer>
 #include <QClipboard>
 #include <QGuiApplication>
@@ -186,11 +187,23 @@ void ContactListWidget::setContactsStorage(Contacts *ct, bool show_blacklisted)
 
 void ContactListWidget::add_contact()
 {
-	bool ok;
-	QString input = QInputDialog::getText(this, tr("Add New Contact"),
-			tr("<b>It is very important to make sure this ID actually belongs to the person you want to talk to.</b><br>Pica Pica ID: "), QLineEdit::Normal, NULL, &ok);
+	QInputDialog d(this);
 
-	if (ok && !input.isEmpty())
+	d.setWindowTitle(tr("Add New Contact"));
+	d.setLabelText(tr("<b>It is very important to make sure this ID actually belongs to the person you want to talk to.</b>"
+	                  "<br><br>To check it, make a video call once the contact is added and read your IDs aloud to each other. "
+	                  "Each of you compares what you hear with the ID on your own screen."
+	                  "<br><br>Pica Pica ID: "));
+	// Unwrapped, the warning runs off a phone screen
+	if (QLabel *label = d.findChild<QLabel*>())
+		label->setWordWrap(true);
+
+	if (d.exec() != QDialog::Accepted)
+		return;
+
+	QString input = d.textValue();
+
+	if (!input.isEmpty())
 	{
 		QByteArray user_id = QByteArray::fromBase64(input.toLatin1()).left(PICA_ID_SIZE);
 
