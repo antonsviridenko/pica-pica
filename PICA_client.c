@@ -236,17 +236,25 @@ int PICA_get_id_from_cert_string(const char *cert_pem, unsigned char *id)
 {
 	X509 *x;
 	BIO *biomem;
+	int ret;
 
 	biomem = BIO_new_mem_buf(cert_pem, -1);
 
+	if (!biomem)
+		return 0;
+
 	x = PEM_read_bio_X509(biomem, NULL, 0, NULL);
+	BIO_free(biomem);
 
 	if (!x)
 	{
 		return 0;
 	}
 
-	return PICA_id_from_X509(x, id);
+	ret = PICA_id_from_X509(x, id);
+	X509_free(x);
+
+	return ret;
 }
 
 int PICA_verify_callback(int preverify_ok, X509_STORE_CTX *ctx)
