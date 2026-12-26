@@ -1084,7 +1084,8 @@ VideoDevice::VideoDevice(QObject *parent)
 	  m_acceleration(0), m_useVaapiRender(false), m_reconfigure(0),
 	  m_pendingWidth(0), m_pendingHeight(0), m_pendingAcceleration(0),
 	  m_pendingUseVaapiRender(false),
-	  m_maxFragmentSize(kMaxFragmentSize), m_displaySize(0), m_decoderStarted(0)
+	  m_maxFragmentSize(kMaxFragmentSize), m_displaySize(0), m_capturePaused(0),
+	  m_decoderStarted(0)
 {
 }
 
@@ -1707,7 +1708,40 @@ private:
 };
 #endif
 
+void VideoDevice::setCapturePaused(bool paused)
+{
+	{
+		QMutexLocker locker(&m_queueMutex);
+		m_capturePaused.storeRelaxed(paused ? 1 : 0);
+	}
+	m_queueCond.wakeAll();
+}
+
+bool VideoDevice::waitWhileCapturePaused()
+{
+	QMutexLocker locker(&m_queueMutex);
+
+	while (m_capturePaused.loadRelaxed() && !sessionClosed())
+		m_queueCond.wait(&m_queueMutex);
+
+	return !sessionClosed();
+}
+
 void VideoDevice::Capture()
+{
+	// A camera that failed comes back here unpaused and is not tried again -
+	// unless the user pauses and resumes it, which is as good a request as
+	// any to have another go.
+	while (waitWhileCapturePaused())
+	{
+		captureCamera();
+
+		if (!m_capturePaused.loadRelaxed())
+			return;
+	}
+}
+
+void VideoDevice::captureCamera()
 {
 	/* closed before it got to start */
 	if (sessionClosed())
@@ -1962,7 +1996,7 @@ void VideoDevice::runPassthroughLoop(AVFormatContext *ifmt_ctx, AVStream *in_st,
 	AVPacket *pkt = av_packet_alloc();
 	bool loggedReadError = false;
 
-	while (!stopRequested())
+	while (!captureStopRequested())
 	{
 		int ret = av_read_frame(ifmt_ctx, pkt);
 		if (ret < 0)
@@ -3273,7 +3307,7 @@ void VideoDevice::runTranscodeLoop(AVFormatContext *ifmt_ctx, AVStream *in_st)
 	bool loggedEncodeError = false;
 	bool loggedRotateError = false;
 
-	while (!stopRequested())
+	while (!captureStopRequested())
 	{
 		ret = av_read_frame(ifmt_ctx, in_pkt);
 		if (ret < 0)

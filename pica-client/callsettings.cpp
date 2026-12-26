@@ -192,6 +192,9 @@ CallSettings CallSettings::load()
 	                                  st.loadValue("call.incoming_video_limit_height", 0).toInt());
 	cs.incomingVideoLandscape = st.loadValue("call.incoming_video_landscape", 0).toBool();
 
+	cs.startMicrophoneMuted = st.loadValue("call.start_microphone_muted", 0).toBool();
+	cs.startCameraOff = st.loadValue("call.start_camera_off", 0).toBool();
+
 	// Only the keys this build has checkboxes for: a database carried over
 	// from another platform must not switch on a path that cannot exist here.
 	cs.videoEncodingAcceleration = 0;

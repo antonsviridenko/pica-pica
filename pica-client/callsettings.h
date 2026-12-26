@@ -178,6 +178,11 @@ struct CallSettings
 	// landscape video at full size.
 	bool incomingVideoLandscape;
 
+	// How the call window's microphone and camera buttons start out, for calls
+	// made and answered alike. Not tied to a preset.
+	bool startMicrophoneMuted;
+	bool startCameraOff;
+
 	// Reads the stored settings, filling in the defaults above for anything
 	// that was never set. Must be called from a thread that may touch the
 	// settings database - not from a capture or playback loop, see

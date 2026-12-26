@@ -180,7 +180,9 @@ private:
 	// is not maximized, given the geometry instead.
 	static void fitToScreen(QWidget *widget)
 	{
-		if (!widget->screen())
+		// The call window's video in full screen is meant to cover the
+		// status bar as well
+		if (!widget->screen() || widget->isFullScreen())
 			return;
 
 		const QRect available = widget->screen()->availableGeometry();
@@ -353,6 +355,8 @@ private:
 	// going on, and the window under it comes up. Calling the contact - any
 	// contact - from the contact list shows it again while the call lasts:
 	// AudioVideoCallController::start_call() does not start a second call.
+	// In full screen Back only leaves full screen, as it does in a video
+	// player.
 	bool closesOnBack(QWidget *window)
 	{
 		shown_.removeAll(nullptr);
@@ -378,7 +382,9 @@ private:
 			if (!guarded)
 				return;
 
-			if (hidesOnBack(guarded))
+			if (hidesOnBack(guarded) && guarded->isFullScreen())
+				guarded->setWindowState(guarded->windowState() & ~Qt::WindowFullScreen);
+			else if (hidesOnBack(guarded))
 				guarded->hide();
 			else
 				guarded->close();

@@ -42,6 +42,7 @@ static void keepCallInBackground(bool call)
 AudioVideoCallController::AudioVideoCallController(QObject *parent)
  : QObject(parent), callwindow(0), ringdevice(0), m_state(CallIdle),
    m_audioPlaybackStarted(false), m_videoPlaybackStarted(false),
+   m_microphoneMuted(false), m_cameraEnabled(true),
    m_audioSeq(0),
    m_videoSeq(0), m_videoFrameTimestamp(0), m_videoFrameStarted(false),
    m_requestedFrameRate(0)
@@ -246,6 +247,7 @@ void AudioVideoCallController::startAudioPipeline()
 	// packets sent immediately after are guaranteed to arrive after it.
 	skynet->SendAudioParams(m_peer_id, audio.codec, (quint16)sampleRate);
 
+	microphone->setMuted(m_microphoneMuted);
 	QMetaObject::invokeMethod(microphone, "configureCapture", Qt::QueuedConnection,
 	                           Q_ARG(QString, capDev), Q_ARG(QString, audio.codec),
 	                           Q_ARG(int, sampleRate), Q_ARG(int, bitrate),
@@ -305,7 +307,12 @@ void AudioVideoCallController::startVideoPipeline()
 	// No camera at all - the call simply carries no outgoing video. Incoming
 	// video is unaffected, it only depends on what the peer sends.
 	if (camDev.isEmpty())
+	{
+		if (callwindow)
+			callwindow->setCameraAvailable(false);
+
 		return;
+	}
 
 	m_videoSeq = 0;
 	m_videoFrameTimestamp = 0;
@@ -323,6 +330,10 @@ void AudioVideoCallController::startVideoPipeline()
 	// Kept so that video_capture_started() can tell whether the camera
 	// honoured it, which is not something the camera reports.
 	m_requestedFrameRate = cs.captureFrameRate;
+
+	// Before Capture() is queued, so that a camera turned off before the call
+	// was answered is never opened at all.
+	cam->setCapturePaused(!m_cameraEnabled);
 
 	// The peer is told what we are sending only once the camera is open and
 	// the format is settled - with a compressed camera stream being forwarded
@@ -500,9 +511,14 @@ void AudioVideoCallController::start_call(QByteArray peer_id)
 	m_peer_id = peer_id;
 	m_caller_id = Accounts::GetCurrentAccount().id;
 	m_callee_id = peer_id;
-	callwindow = new CallWindow(peer_id, false);
+	const CallSettings cs = CallSettings::load();
+	m_microphoneMuted = cs.startMicrophoneMuted;
+	m_cameraEnabled = !cs.startCameraOff;
+	callwindow = new CallWindow(peer_id, false, m_microphoneMuted, m_cameraEnabled);
 	connect(callwindow, SIGNAL(start_call_pressed()), this, SLOT(initiate_call()));
 	connect(callwindow, SIGNAL(hang_call_pressed()), this, SLOT(end_call()));
+	connect(callwindow, SIGNAL(microphone_mute_pressed(bool)), this, SLOT(microphone_muted(bool)));
+	connect(callwindow, SIGNAL(camera_pressed(bool)), this, SLOT(camera_enabled(bool)));
 	connect(callwindow, SIGNAL(peerwindow_closed(PeerWindow*)), this, SLOT(callwindow_closed(PeerWindow*)));
 	/* decoded frames arrive from remotevideo's thread, so this is a queued
 	   connection; it dies with the window, which is deleted on close */
@@ -535,9 +551,14 @@ void AudioVideoCallController::call_from(QByteArray peer_id, QSize recommended_r
 	m_peerRecommendedResolution = recommended_resolution;
 	m_caller_id = peer_id;
 	m_callee_id = Accounts::GetCurrentAccount().id;
-	callwindow = new CallWindow(peer_id, true);
+	const CallSettings cs = CallSettings::load();
+	m_microphoneMuted = cs.startMicrophoneMuted;
+	m_cameraEnabled = !cs.startCameraOff;
+	callwindow = new CallWindow(peer_id, true, m_microphoneMuted, m_cameraEnabled);
 	connect(callwindow, SIGNAL(accept_call_pressed()), this, SLOT(accept_call()));
 	connect(callwindow, SIGNAL(hang_call_pressed()), this, SLOT(end_call()));
+	connect(callwindow, SIGNAL(microphone_mute_pressed(bool)), this, SLOT(microphone_muted(bool)));
+	connect(callwindow, SIGNAL(camera_pressed(bool)), this, SLOT(camera_enabled(bool)));
 	connect(callwindow, SIGNAL(peerwindow_closed(PeerWindow*)), this, SLOT(callwindow_closed(PeerWindow*)));
 	/* see the same connections in start_call() */
 	connect(remotevideo, SIGNAL(frameReady(QImage)), callwindow, SLOT(showRemoteFrame(QImage)));
@@ -634,6 +655,24 @@ void AudioVideoCallController::end_call()
 	/* the call ends with its window, see callwindow_closed() */
 	if (callwindow)
 		callwindow->close();
+}
+
+void AudioVideoCallController::microphone_muted(bool muted)
+{
+	m_microphoneMuted = muted;
+
+	// Direct call, not invokeMethod()/QueuedConnection - microphone's thread
+	// is blocked inside Capture(), see stopAudioPipeline(). Before the call
+	// is answered this only sets what startAudioPipeline() sets again.
+	microphone->setMuted(muted);
+}
+
+void AudioVideoCallController::camera_enabled(bool enabled)
+{
+	m_cameraEnabled = enabled;
+
+	// Direct call, for the same reason as above.
+	cam->setCapturePaused(!enabled);
 }
 
 void AudioVideoCallController::callwindow_closed(PeerWindow *sender_window)

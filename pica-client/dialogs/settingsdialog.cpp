@@ -564,7 +564,7 @@ SettingsDialog::SettingsDialog(QWidget *parent) :
 	cbPreferCompressed->setVisible(false);
 #endif
 
-	btVideoTest = new QPushButton(tr("Test 📷"), this);
+	btVideoTest = new QPushButton(tr("Test 🎥"), this);
 	connect(btVideoTest, SIGNAL(clicked()), this, SLOT(toggleVideoTest()));
 
 	videoPreview = new QLabel(this);
@@ -792,6 +792,15 @@ SettingsDialog::SettingsDialog(QWidget *parent) :
 	incomingVideoLayout->addLayout(incomingVideoCustomLayout);
 	gbIncomingVideo->setLayout(incomingVideoLayout);
 
+	// Outside callCustomBox: every preset starts calls this way.
+	cbStartMicrophoneMuted = new QCheckBox(tr("Start calls with the microphone muted"), this);
+	cbStartMicrophoneMuted->setToolTip(tr("For calls you make and calls you answer alike. The "
+	                                      "microphone button in the call window unmutes it."));
+	cbStartCameraOff = new QCheckBox(tr("Start calls with the camera off"), this);
+	cbStartCameraOff->setToolTip(tr("For calls you make and calls you answer alike. The camera "
+	                                "is not opened until the camera button in the call window "
+	                                "turns it on."));
+
 	// A widget of its own so that a preset can disable the lot at once.
 	callCustomBox = new QWidget(this);
 	callFormLayout->setContentsMargins(0, 0, 0, 0);
@@ -805,6 +814,8 @@ SettingsDialog::SettingsDialog(QWidget *parent) :
 	callLayout->addWidget(callCustomBox);
 	callLayout->addWidget(lbCallHint);
 	callLayout->addWidget(gbIncomingVideo);
+	callLayout->addWidget(cbStartMicrophoneMuted);
+	callLayout->addWidget(cbStartCameraOff);
 	callLayout->addStretch(1);
 
 	calltab->setLayout(callLayout);
@@ -1388,7 +1399,7 @@ void SettingsDialog::stopVideoTest()
 	videoFpsTimer->stop();
 	videoCaptureFps = 0.0;
 	videoDisplayFps = 0.0;
-	btVideoTest->setText(tr("Test 📷"));
+	btVideoTest->setText(tr("Test 🎥"));
 	videoPreview->clear();
 	videoTestStatus->clear();
 	lastTestFrame = QImage();
@@ -2737,6 +2748,8 @@ void SettingsDialog::loadSettings()
 		rbIncomingVideoScreen->setChecked(true);
 
 	cbIncomingVideoLandscape->setChecked(cs.incomingVideoLandscape);
+	cbStartMicrophoneMuted->setChecked(cs.startMicrophoneMuted);
+	cbStartCameraOff->setChecked(cs.startCameraOff);
 
 	// A size stored by hand that is not in the list shows as no limit rather
 	// than as whatever happens to be first.
@@ -2881,6 +2894,8 @@ void SettingsDialog::storeSettings()
 	st.storeValue("call.incoming_video_limit_width", QString::number(incomingVideoLimitSize.width()));
 	st.storeValue("call.incoming_video_limit_height", QString::number(incomingVideoLimitSize.height()));
 	st.storeValue("call.incoming_video_landscape", cbIncomingVideoLandscape->isChecked() ? "1" : "0");
+	st.storeValue("call.start_microphone_muted", cbStartMicrophoneMuted->isChecked() ? "1" : "0");
+	st.storeValue("call.start_camera_off", cbStartCameraOff->isChecked() ? "1" : "0");
 #ifdef HAVE_VAAPI
 	st.storeValue("video.vaapi_encoding", cbVaapiEncoding->isChecked() ? "1" : "0");
 	st.storeValue("video.vaapi_decoding", cbVaapiDecoding->isChecked() ? "1" : "0");

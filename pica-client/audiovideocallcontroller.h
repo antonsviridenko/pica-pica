@@ -93,6 +93,13 @@ private:
 	// of 0 is not limited.
 	QSize m_peerRecommendedResolution;
 
+	// The call window's microphone and camera buttons. Either can be pressed
+	// before the call is answered, so they are kept here and handed to the
+	// devices as their pipelines start, as well as whenever they change.
+	// Each new call window starts out as the call settings say.
+	bool m_microphoneMuted;
+	bool m_cameraEnabled;
+
 	// What we send in our own 0x70/0x71, worked out from the settings and the
 	// screen the call window is on.
 	QSize recommendedResolution() const;
@@ -171,6 +178,8 @@ private slots:
 	void initiate_call();
 	void accept_call();
 	void end_call();
+	void microphone_muted(bool muted);
+	void camera_enabled(bool enabled);
 	void callwindow_closed(PeerWindow *sender_window);
 
 	void send_audio_packet(QByteArray data);

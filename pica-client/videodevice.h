@@ -327,11 +327,21 @@ public:
 	// running.
 	void setDisplaySize(QSize size);
 
+	// Capture direction: while paused the camera is closed - its light goes
+	// out - and nothing is sent. Resuming opens it again the way Capture()
+	// opened it at the start, so the stream picks up with a fresh
+	// captureStarted() and a keyframe the peer's decoder can start from.
+	// Paused before Capture() starts, the camera is not opened until it is
+	// resumed. Safe to call from any thread, and called directly rather than
+	// queued for the same reason enqueueFrame() is - the capture loop it
+	// affects is already running.
+	void setCapturePaused(bool paused);
+
 public slots:
 	// Blocking capture+encode loop: opens the configured camera, encodes
 	// captured frames, and emits packetReady() for each encoded frame, split
 	// into fragments that fit a single 0x77 protocol message. Returns once
-	// Close() is called.
+	// Close() is called. Keeps running while paused, see setCapturePaused().
 	virtual void Capture() override;
 
 	// Blocking camera preview loop, for looking at what the camera sees rather
@@ -521,6 +531,9 @@ private:
 	// What the loops check: either that, or Play() has to start over with new
 	// parameters.
 	bool stopRequested() const { return m_reconfigure.loadRelaxed() || sessionClosed(); }
+	// What the capture loops check: the same, or the camera has to be let go
+	// of until the capture is resumed - see setCapturePaused().
+	bool captureStopRequested() const { return stopRequested() || m_capturePaused.loadRelaxed(); }
 
 	void setPlaybackParams(const QString &codec, int width, int height,
 	                       int acceleration, bool useVaapiRender);
@@ -541,6 +554,17 @@ private:
 	// new width against an old height and scale one frame to a wrong aspect
 	// ratio. Zero means not known yet.
 	QAtomicInt m_displaySize;
+
+	// see setCapturePaused(). Waited on with m_queueMutex and m_queueCond,
+	// which a capture instance has no other use for, so that Close() wakes a
+	// paused Capture() as well.
+	QAtomicInt m_capturePaused;
+	// Blocks while the capture is paused. Returns whether the session is
+	// still open, i.e. whether there is a camera to open again.
+	bool waitWhileCapturePaused();
+	// One opening of the camera: from opening it to closing it again, once
+	// the session closes, the capture is paused or the camera fails.
+	void captureCamera();
 
 	QMutex m_queueMutex;
 	QWaitCondition m_queueCond;

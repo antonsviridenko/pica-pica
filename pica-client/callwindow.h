@@ -24,22 +24,34 @@
 #include <QTimer>
 #include <QImage>
 #include <QSize>
+#include <QPoint>
+#include <QMargins>
 #include "videoscaler.h"
 #ifdef HAVE_VAAPI
 #include "vaapi.h"
 #endif
 
 class QEvent;
+class QKeyEvent;
+class QResizeEvent;
 
 class CallWindow : public PeerWindow
 {
 	Q_OBJECT
 public:
-	explicit CallWindow(QByteArray peer_id, bool incoming);
+	// mic_muted and camera_on are what the microphone and camera buttons
+	// start out showing - the call settings' choice, which the caller then
+	// applies to the devices itself.
+	CallWindow(QByteArray peer_id, bool incoming, bool mic_muted, bool camera_on);
 signals:
 	void start_call_pressed();
 	void accept_call_pressed();
 	void hang_call_pressed();
+
+	// The microphone and camera buttons, with the state they were switched
+	// to. Both can be pressed before the call is answered.
+	void microphone_mute_pressed(bool muted);
+	void camera_pressed(bool enabled);
 
 	// The area the remote video has to be drawn in, whenever it changes. The
 	// decoder produces frames at this size directly rather than the window
@@ -57,6 +69,25 @@ private:
 	QPushButton *pbAccept;
 	QPushButton *pbCall;
 	QPushButton *pbHang;
+	QPushButton *pbMic;
+	QPushButton *pbCamera;
+	QPushButton *pbFullScreen;
+	bool micMuted;
+	bool cameraOn;
+	// Everything above the video - who the call is with and how it is going.
+	// Hidden as one in full screen, which leaves the rows in it to show and
+	// hide themselves as they always do.
+	QWidget *infoPanel;
+	// The row of buttons under the video. In full screen it is taken out of
+	// the layout and laid over the bottom of the video instead, shown only
+	// for a while after the pointer moves near it - see showControls().
+	QWidget *controlBar;
+	QTimer *controlsHideTimer;
+	// Whether the window is laid out for full screen, which follows the
+	// window state rather than the button: the window manager, Escape or
+	// Android's Back key can take the window out of full screen as well.
+	bool fullScreenLayout;
+	QMargins normalMargins;
 	QLabel *lbTimer;
 	// How the call's media is being carried, and under which ciphersuite.
 	// Hidden until that is known.
@@ -103,11 +134,38 @@ private:
 	// chance to update it, and would miss the resizes the layout causes by
 	// itself - lbTransport appearing shortens the video area without the
 	// window changing size at all.
+	//
+	// In full screen it also watches the video and the buttons for the
+	// pointer, to bring the buttons up.
 	bool eventFilter(QObject *watched, QEvent *event) override;
+
+	void changeEvent(QEvent *event) override;
+	void resizeEvent(QResizeEvent *event) override;
+	void keyPressEvent(QKeyEvent *event) override;
+
+	void updateMicButton();
+	void updateCameraButton();
+	void updateFullScreenButton();
+
+	// Rearranges the window for full screen or back, see fullScreenLayout.
+	void setFullScreenLayout(bool on);
+	void leaveFullScreen();
+
+	// The buttons over the video in full screen: where they go, how they are
+	// drawn - see there - and bringing them up for a while.
+	void placeControls();
+	void styleControlsOverlay();
+	void showControls();
+
+	// Whether a point, in the window's coordinates, is close enough to the
+	// buttons in full screen for the pointer there to bring them up.
+	bool nearControls(QPoint pos) const;
 
 public slots:
 	void call_started();
 	void call_ended();
+	// No camera to turn on or off - the call carries no video from here.
+	void setCameraAvailable(bool available);
 	// direct_udp tells whether the media is being carried over a direct
 	// mediac2c connection or over the c2c connection the call was set up on.
 	void setMediaTransport(bool direct_udp, QString ciphersuitename);
@@ -119,6 +177,10 @@ private slots:
 	void call();
 	void accept();
 	void hang();
+	void toggle_microphone();
+	void toggle_camera();
+	void toggle_fullscreen();
+	void hide_controls();
 	void update_call_timer();
 #ifdef HAVE_VAAPI
 	void gpu_rendering_failed(QString message);

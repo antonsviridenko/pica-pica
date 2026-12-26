@@ -382,6 +382,11 @@ void AudioDevice::enqueuePacket(quint16 seq_num, QByteArray data)
 	m_queueCond.wakeAll();
 }
 
+void AudioDevice::setMuted(bool muted)
+{
+	m_muted.storeRelaxed(muted ? 1 : 0);
+}
+
 void AudioDevice::Close()
 {
 	m_openSession.close();
@@ -697,6 +702,10 @@ void AudioDevice::captureFFmpeg(const QString &driver)
 				if (ec)
 					ec->processNearEnd((qint16 *)enc_frame->data[0], frame_size);
 
+				if (m_muted.loadRelaxed())
+					av_samples_set_silence(enc_frame->data, 0, frame_size, kChannels,
+					                       enc_ctx->sample_fmt);
+
 				enc_frame->pts = pts;
 				pts += frame_size;
 
@@ -865,6 +874,9 @@ void AudioDevice::captureNative(const QString &api)
 
 			if (ec)
 				ec->processNearEnd(block.data(), frame_size);
+
+			if (m_muted.loadRelaxed())
+				memset(block.data(), 0, frame_size * sizeof(qint16));
 
 			AVFrame *enc_frame = av_frame_alloc();
 			enc_frame->format = enc_ctx->sample_fmt;

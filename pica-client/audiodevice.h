@@ -91,6 +91,15 @@ public:
 	// the canceller it was given.
 	Q_INVOKABLE void setEchoCanceller(EchoCancellerPtr ec);
 
+	// Capture direction: while muted, what goes to the encoder is silence.
+	// The loop keeps running and packets keep going out, so the peer's jitter
+	// buffer sees no gap and unmuting takes effect at the next packet. The
+	// echo canceller still runs on the real signal, so it stays converged
+	// across a mute. Safe to call from any thread, and called directly rather
+	// than queued for the same reason enqueuePacket() is - the capture loop it
+	// affects is already running.
+	void setMuted(bool muted);
+
 	// Push a codec packet received from the network into the playback
 	// jitter buffer. Safe to call from any thread. Drops the oldest queued
 	// packet if the buffer is full, favoring low latency over completeness.
@@ -217,6 +226,8 @@ private:
 	// m_queueMutex until Play() picks them up.
 	QAtomicInt m_reconfigure;
 	QString m_pendingDeviceName;
+	// see setMuted()
+	QAtomicInt m_muted;
 	QString m_pendingCodec;
 	int m_pendingSampleRate;
 
