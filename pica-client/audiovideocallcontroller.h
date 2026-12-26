@@ -171,7 +171,7 @@ private slots:
 	void initiate_call();
 	void accept_call();
 	void end_call();
-	void callwindow_closed(CallWindow *sender_window);
+	void callwindow_closed(PeerWindow *sender_window);
 
 	void send_audio_packet(QByteArray data);
 	void incoming_audio_params(QByteArray peer_id, QString codec, quint16 sample_rate);

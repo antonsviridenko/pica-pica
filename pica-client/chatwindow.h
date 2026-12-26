@@ -23,9 +23,8 @@
 #include <QMenuBar>
 #include <QAction>
 #include <QMenu>
-#include <QLabel>
 #include "history.h"
-#include "addcontactbar.h"
+#include "peerwindow.h"
 
 class TextSend : public QTextEdit
 {
@@ -42,33 +41,24 @@ private:
 
 };
 
-class ChatWindow : public QWidget
+class ChatWindow : public PeerWindow
 {
 	Q_OBJECT
 public:
-	explicit ChatWindow(QByteArray peer_id, QString status);
-
-	QByteArray getPeerId()
-	{
-		return peer_id_;
-	};
+	explicit ChatWindow(QByteArray peer_id);
 
 signals:
 	void msg_input(QString msg, ChatWindow *sender_window);
-	void chatwindow_close(ChatWindow *sender_window);
 
 public slots:
 	void msg_from_peer(QString msg);
 	void msg_delivered();
 	void msg_informational(QString text);//user is offline, is typing, etc. - gray italic font
-	void set_peer_name();
-	void update_status(QString status);
 
 
 private:
 	QTextEdit *chatw;
 	TextSend *sendtextw;
-	QByteArray peer_id_;
 	QList<int> undelivered_msgs;
 	History hist;
 	QMenuBar *menu;
@@ -76,17 +66,12 @@ private:
 	QAction *hist1week;
 	QAction *histAll;
 	QAction *histSearch;
-	QString peer_name_;
 	QString my_name_;
-	AddContactBar *addctbar;
-	QLabel *lbConnStatus;
 
 	bool isEmptyMessage(const QString &msg) const;
 	void put_message(QString msg, QByteArray id, bool is_me);
 	int draw_message(QString msg, QString nickname, QString datetime, QString color, bool is_delivered);
 	void print_history(QList<History::HistoryRecord> H);
-
-	void closeEvent(QCloseEvent *e);
 
 private slots:
 	void send_message();

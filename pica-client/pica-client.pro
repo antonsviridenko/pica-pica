@@ -21,6 +21,7 @@ SOURCES += main.cpp\
         mainwindow.cpp \
     chatwindow.cpp \
     addcontactbar.cpp \
+    peerwindow.cpp \
     callwindow.cpp \
     contacts.cpp \
     ../PICA_client.c \
@@ -68,6 +69,7 @@ HEADERS  += mainwindow.h \
     audiovideocallcontroller.h \
     chatwindow.h \
     addcontactbar.h \
+    peerwindow.h \
     callwindow.h \
     contacts.h \
     globals.h \

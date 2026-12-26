@@ -18,7 +18,7 @@
 #ifndef CALLWINDOW_H
 #define CALLWINDOW_H
 
-#include <QWidget>
+#include "peerwindow.h"
 #include <QPushButton>
 #include <QLabel>
 #include <QTimer>
@@ -31,7 +31,7 @@
 
 class QEvent;
 
-class CallWindow : public QWidget
+class CallWindow : public PeerWindow
 {
 	Q_OBJECT
 public:
@@ -40,7 +40,6 @@ signals:
 	void start_call_pressed();
 	void accept_call_pressed();
 	void hang_call_pressed();
-	void callwindow_closed(CallWindow *sender_window);
 
 	// The area the remote video has to be drawn in, whenever it changes. The
 	// decoder produces frames at this size directly rather than the window
@@ -54,7 +53,6 @@ signals:
 	void video_rendering_failed();
 #endif
 private:
-	QByteArray m_peer_id;
 	bool is_incoming;
 	QPushButton *pbAccept;
 	QPushButton *pbCall;
@@ -98,8 +96,6 @@ private:
 	// turn up there is no room for it; without this it would appear in
 	// whatever few pixels the layout could spare.
 	void openVideoArea(QSize frame);
-
-	void closeEvent(QCloseEvent *e);
 
 	// Watches lbVideo for its own resizes, which is where the video area's
 	// size is really decided. Doing this from the window's resizeEvent()

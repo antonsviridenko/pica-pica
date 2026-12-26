@@ -30,13 +30,16 @@ class MsgUIRouter : public QObject
 public:
 	explicit MsgUIRouter(QObject *parent = 0);
 
+	// The last connection status reported for the peer
+	QString connection_status(QByteArray peer_id) const;
+
 signals:
 
 public slots:
 	void msg_to_peer(QString msg, ChatWindow *sender_window);
 	void msg_from_peer(QByteArray from, QString msg);
 
-	void chatwindow_closed(ChatWindow *sender_window);
+	void chatwindow_closed(PeerWindow *sender_window);
 	void start_chat(QByteArray peer_id);
 
 	void delivery_failed(QByteArray to, QString msg);

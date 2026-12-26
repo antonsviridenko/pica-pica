@@ -157,6 +157,8 @@ pica-client/chatwindow.cpp \
 pica-client/chatwindow.h \
 pica-client/addcontactbar.cpp \
 pica-client/addcontactbar.h \
+pica-client/peerwindow.cpp \
+pica-client/peerwindow.h \
 pica-client/callwindow.cpp \
 pica-client/callwindow.h \
 pica-client/audiovideocallcontroller.cpp \
@@ -254,6 +256,7 @@ moc_addaccountdialog.cpp \
 moc_askpassword.cpp \
 moc_chatwindow.cpp \
 moc_addcontactbar.cpp \
+moc_peerwindow.cpp \
 moc_callwindow.cpp \
 moc_contactlistwidget.cpp \
 moc_forgedcertdialog.cpp \

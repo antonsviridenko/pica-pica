@@ -15,6 +15,7 @@
 	along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 #include "addcontactbar.h"
+#include "peerwindow.h"
 #include "globals.h"
 #include "contacts.h"
 #include "accounts.h"
@@ -63,7 +64,6 @@ void AddContactBar::refresh()
 {
 	Contacts ct(config_dbname, Accounts::GetCurrentAccount().id);
 	Contacts::ContactType type;
-	QString name;
 
 	if (dismissed || !ct.GetContactType(peer_id_, type) || type != Contacts::temporary)
 	{
@@ -71,15 +71,8 @@ void AddContactBar::refresh()
 		return;
 	}
 
-	// Anyone can put any name in a certificate, so the ID goes with it
-	name = ct.GetContactName(peer_id_);
-
-	if (name.isEmpty())
-		name = peer_id_.toBase64();
-	else
-		name = QString("%1 (%2...)").arg(name, QString(peer_id_.toBase64().left(8)));
-
-	lbQuestion->setText(tr("Do you want to add \"%1\" to your contact list?").arg(name));
+	lbQuestion->setText(tr("Do you want to add \"%1\" to your contact list?")
+	                    .arg(PeerWindow::displayName(ct.GetContactName(peer_id_), peer_id_)));
 	show();
 }
 

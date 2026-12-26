@@ -15,10 +15,11 @@
 	along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 #include "chatwindow.h"
+#include "addcontactbar.h"
 #include "globals.h"
-#include "contacts.h"
 #include "accounts.h"
 #include <QVBoxLayout>
+#include <QLabel>
 #include <QDateTime>
 #include <QAction>
 #include <QKeyEvent>
@@ -31,12 +32,11 @@
 #endif
 
 
-ChatWindow::ChatWindow(QByteArray peer_id, QString status) :
-	QWidget(0), peer_id_(peer_id), hist(config_dbname, Accounts::GetCurrentAccount().id)
+ChatWindow::ChatWindow(QByteArray peer_id) :
+	PeerWindow(peer_id, tr("Chat with %1")), hist(config_dbname, Accounts::GetCurrentAccount().id)
 {
 	QVBoxLayout *layout;
 
-	set_peer_name();
 	{
 		Accounts ac(config_dbname);
 		my_name_ = ac.GetName(Accounts::GetCurrentAccount().id);
@@ -47,10 +47,8 @@ ChatWindow::ChatWindow(QByteArray peer_id, QString status) :
 
 	layout = new QVBoxLayout;
 
-	lbConnStatus = new QLabel(status);
 	chatw = new QTextEdit(this);
 	sendtextw = new TextSend(this);
-	addctbar = new AddContactBar(peer_id_, this);
 
 	connect(sendtextw, SIGNAL(send_pressed()), this, SLOT(send_message()));
 
@@ -58,27 +56,14 @@ ChatWindow::ChatWindow(QByteArray peer_id, QString status) :
 	sendtextw->setMinimumWidth(240);
 	sendtextw->setAcceptRichText(false);
 
-	{
-		QFont f = lbConnStatus->font();
-		f.setBold(true);
-		//f.setItalic(true);
-		f.setStyleHint(QFont::Monospace);
-		lbConnStatus->setFont(f);
-	}
-
 	chatw->setReadOnly(true);
 
-	layout->addWidget(lbConnStatus, 0);
+	layout->addWidget(connectionStatusLabel(), 0);
 	layout->addWidget(chatw, 3);
-	layout->addWidget(addctbar, 0);
+	layout->addWidget(addContactBar(), 0);
 	layout->addWidget(sendtextw, 1, Qt::AlignBottom);
 
 	setLayout(layout);
-
-	setWindowIcon(picapica_ico_sit);
-
-	QWidget::setAttribute(Qt::WA_DeleteOnClose);
-	QWidget::setAttribute(Qt::WA_QuitOnClose, false);
 
 	menu = new QMenuBar(this);
 	hist24h = new QAction(tr("Last 24 &Hours"), this);
@@ -104,11 +89,6 @@ ChatWindow::ChatWindow(QByteArray peer_id, QString status) :
 
 }
 
-void ChatWindow::update_status(QString status)
-{
-	lbConnStatus->setText(status);
-}
-
 void ChatWindow::put_message(QString msg, QByteArray id, bool is_me)
 {
 	QString color, name;
@@ -125,7 +105,7 @@ void ChatWindow::put_message(QString msg, QByteArray id, bool is_me)
 		color = "#ff0000";
 
 		if (id == peer_id_)
-			name = peer_name_;
+			name = peerName();
 		else
 			name = id.toBase64();
 	}
@@ -189,7 +169,7 @@ void ChatWindow::print_history(QList<History::HistoryRecord> H)
 			color = "#ff0000";
 
 			if (r.peer_id == peer_id_)
-				name = peer_name_;
+				name = peerName();
 			else
 				name = r.peer_id.toBase64();
 		}
@@ -292,13 +272,6 @@ void ChatWindow::send_message()
 	}
 }
 
-void ChatWindow::closeEvent(QCloseEvent *e)
-{
-	emit chatwindow_close(this);
-
-	e->accept();
-}
-
 TextSend::TextSend(QWidget *parent) :
 	QTextEdit(parent)
 {
@@ -363,21 +336,3 @@ void ChatWindow::show_historySearch()
 	if (ok)
 		print_history(hist.GetMessages(peer_id_, keyword));
 }
-
-void ChatWindow::set_peer_name()
-{
-	QString title;
-	Contacts ct(config_dbname, Accounts::GetCurrentAccount().id);
-
-	peer_name_ = ct.GetContactName(peer_id_);
-
-	title = peer_name_;
-
-	if (peer_name_.isEmpty())
-		peer_name_ = peer_id_.toBase64();
-
-
-	title = QObject::tr("Chat with ") + title + " - " + peer_id_.toBase64();
-	setWindowTitle(title);
-}
-

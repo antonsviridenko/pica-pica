@@ -59,11 +59,7 @@ void MsgUIRouter::trayicon_dclick()
 		QByteArray blinker_id = blinkqueue.takeFirst();
 
 		if (chatwindows.contains(blinker_id))
-		{
-			chatwindows[blinker_id]->showNormal();
-			chatwindows[blinker_id]->activateWindow();
-			chatwindows[blinker_id]->raise();
-		}
+			chatwindows[blinker_id]->request_attention();
 
 		if (blinkqueue.isEmpty())
 		{
@@ -72,28 +68,27 @@ void MsgUIRouter::trayicon_dclick()
 	}
 }
 
+// The windows follow the status themselves, see PeerWindow
 void MsgUIRouter::update_status(QByteArray peer_id, QString status)
 {
 	connstatus[peer_id] = status;
+}
 
-	if (chatwindows.contains(peer_id))
-		chatwindows[peer_id]->update_status(status);
+QString MsgUIRouter::connection_status(QByteArray peer_id) const
+{
+	return connstatus.value(peer_id, tr("Disconnected"));
 }
 
 void MsgUIRouter::create_chatwindow(QByteArray peer_id)
 {
 	ChatWindow *cw;
 
-	if (!connstatus.contains(peer_id))
-		connstatus[peer_id] = QString(tr("Disconnected"));
-
-	cw = new ChatWindow(peer_id, connstatus[peer_id]);
+	cw = new ChatWindow(peer_id);
 
 	chatwindows[peer_id] = cw;
 
 	connect(cw, SIGNAL(msg_input(QString, ChatWindow*)), this, SLOT(msg_to_peer(QString, ChatWindow*)));
-	connect(cw, SIGNAL(chatwindow_close(ChatWindow*)), this, SLOT(chatwindow_closed(ChatWindow*)));
-	connect(skynet, SIGNAL(ContactsUpdated()), cw, SLOT(set_peer_name()));
+	connect(cw, SIGNAL(peerwindow_closed(PeerWindow*)), this, SLOT(chatwindow_closed(PeerWindow*)));
 
 	cw->show();
 }
@@ -146,13 +141,11 @@ void MsgUIRouter::start_chat(QByteArray peer_id)
 	}
 	else
 	{
-		chatwindows[peer_id]->showNormal();
-		chatwindows[peer_id]->activateWindow();
-		chatwindows[peer_id]->raise();
+		chatwindows[peer_id]->request_attention();
 	}
 }
 
-void MsgUIRouter::chatwindow_closed(ChatWindow *sender_window)
+void MsgUIRouter::chatwindow_closed(PeerWindow *sender_window)
 {
 	chatwindows.remove(sender_window->getPeerId());
 }

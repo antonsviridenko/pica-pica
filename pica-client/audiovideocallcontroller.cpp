@@ -503,7 +503,7 @@ void AudioVideoCallController::start_call(QByteArray peer_id)
 	callwindow = new CallWindow(peer_id, false);
 	connect(callwindow, SIGNAL(start_call_pressed()), this, SLOT(initiate_call()));
 	connect(callwindow, SIGNAL(hang_call_pressed()), this, SLOT(end_call()));
-	connect(callwindow, SIGNAL(callwindow_closed(CallWindow*)), this, SLOT(callwindow_closed(CallWindow*)));
+	connect(callwindow, SIGNAL(peerwindow_closed(PeerWindow*)), this, SLOT(callwindow_closed(PeerWindow*)));
 	/* decoded frames arrive from remotevideo's thread, so this is a queued
 	   connection; it dies with the window, which is deleted on close */
 	connect(remotevideo, SIGNAL(frameReady(QImage)), callwindow, SLOT(showRemoteFrame(QImage)));
@@ -538,7 +538,7 @@ void AudioVideoCallController::call_from(QByteArray peer_id, QSize recommended_r
 	callwindow = new CallWindow(peer_id, true);
 	connect(callwindow, SIGNAL(accept_call_pressed()), this, SLOT(accept_call()));
 	connect(callwindow, SIGNAL(hang_call_pressed()), this, SLOT(end_call()));
-	connect(callwindow, SIGNAL(callwindow_closed(CallWindow*)), this, SLOT(callwindow_closed(CallWindow*)));
+	connect(callwindow, SIGNAL(peerwindow_closed(PeerWindow*)), this, SLOT(callwindow_closed(PeerWindow*)));
 	/* see the same connections in start_call() */
 	connect(remotevideo, SIGNAL(frameReady(QImage)), callwindow, SLOT(showRemoteFrame(QImage)));
 	connect(callwindow, SIGNAL(video_area_changed(QSize)), this, SLOT(video_area_changed(QSize)));
@@ -636,7 +636,7 @@ void AudioVideoCallController::end_call()
 		callwindow->close();
 }
 
-void AudioVideoCallController::callwindow_closed(CallWindow *sender_window)
+void AudioVideoCallController::callwindow_closed(PeerWindow *sender_window)
 {
 	if (sender_window != callwindow)
 		return;

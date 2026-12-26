@@ -16,9 +16,9 @@
 */
 
 #include "callwindow.h"
+#include "addcontactbar.h"
 #include <QHBoxLayout>
 #include <QVBoxLayout>
-#include <QCloseEvent>
 #include <QEvent>
 #include <QGuiApplication>
 #include <QScreen>
@@ -46,10 +46,9 @@ static QString callButtonStyle(const char *normal, const char *hover, const char
 }
 
 CallWindow::CallWindow(QByteArray peer_id, bool incoming)
-	: m_peer_id(peer_id), is_incoming(incoming), videoAreaOpened(false)
+	: PeerWindow(peer_id, incoming ? tr("Call from %1") : tr("Call to %1")),
+	  is_incoming(incoming), videoAreaOpened(false)
 {
-	setAttribute(Qt::WA_DeleteOnClose);
-
 	QVBoxLayout *lv = new QVBoxLayout(this);
 	QHBoxLayout *lh = new QHBoxLayout();
 
@@ -59,6 +58,16 @@ CallWindow::CallWindow(QByteArray peer_id, bool incoming)
 	pbAccept->setStyleSheet(callButtonStyle("#2e9e3e", "#36b548", "#237a30"));
 	pbCall->setStyleSheet(callButtonStyle("#2e9e3e", "#36b548", "#237a30"));
 	pbHang->setStyleSheet(callButtonStyle("#d03030", "#e04040", "#a52424"));
+	// The window title says who the call is with too, but a phone shows no
+	// title, and a ringing window is where it matters most
+	QLabel *lbPeer = peerNameLabel();
+	lbPeer->setAlignment(Qt::AlignCenter);
+	{
+		QFont f = lbPeer->font();
+		f.setBold(true);
+		lbPeer->setFont(f);
+	}
+	connectionStatusLabel()->setAlignment(Qt::AlignCenter);
 	lbTimer = new QLabel(this);
 	lbTimer->setAlignment(Qt::AlignCenter);
 	lbTimer->hide();
@@ -96,6 +105,9 @@ CallWindow::CallWindow(QByteArray peer_id, bool incoming)
 	//
 	// Only one of the two video widgets is ever visible and a hidden widget is
 	// given no space, so both can be stretched.
+	lv->addWidget(lbPeer, 0);
+	lv->addWidget(addContactBar(), 0);
+	lv->addWidget(connectionStatusLabel(), 0);
 	lv->addWidget(lbTimer, 0);
 	lv->addWidget(lbTransport, 0);
 	lv->addWidget(lbVideo, 1);
@@ -336,12 +348,5 @@ bool CallWindow::eventFilter(QObject *watched, QEvent *event)
 		updateRemoteFrame();
 	}
 
-	return QWidget::eventFilter(watched, event);
-}
-
-void CallWindow::closeEvent(QCloseEvent *e)
-{
-	emit callwindow_closed(this);
-
-	e->accept();
+	return PeerWindow::eventFilter(watched, event);
 }
