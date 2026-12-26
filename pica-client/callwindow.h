@@ -78,9 +78,10 @@ private:
 	// Hidden as one in full screen, which leaves the rows in it to show and
 	// hide themselves as they always do.
 	QWidget *infoPanel;
-	// The row of buttons under the video. In full screen it is taken out of
-	// the layout and laid over the bottom of the video instead, shown only
-	// for a while after the pointer moves near it - see showControls().
+	// The two rows of buttons under the video. In full screen they are taken
+	// out of the layout and laid over the bottom of the video instead, shown
+	// only for a while after the pointer moves near them - see
+	// showControls().
 	QWidget *controlBar;
 	QTimer *controlsHideTimer;
 	// Whether the window is laid out for full screen, which follows the

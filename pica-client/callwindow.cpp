@@ -123,10 +123,12 @@ CallWindow::CallWindow(QByteArray peer_id, bool incoming, bool mic_muted, bool c
 	infoPanel = new QWidget(this);
 	QVBoxLayout *li = new QVBoxLayout(infoPanel);
 	controlBar = new QWidget(this);
-	QHBoxLayout *lh = new QHBoxLayout(controlBar);
+	QVBoxLayout *lc = new QVBoxLayout(controlBar);
+	QHBoxLayout *lh = new QHBoxLayout();
+	QHBoxLayout *lm = new QHBoxLayout();
 
 	li->setContentsMargins(0, 0, 0, 0);
-	lh->setContentsMargins(0, 0, 0, 0);
+	lc->setContentsMargins(0, 0, 0, 0);
 	// The buttons' height, and no more: with no video in the window there is
 	// spare height that a container would otherwise take a share of, unlike
 	// the layout this row used to be.
@@ -216,17 +218,21 @@ CallWindow::CallWindow(QByteArray peer_id, bool incoming, bool mic_muted, bool c
 	// an alignment - passing Qt::AlignLeft here, as this did, compiles, since
 	// Qt::Alignment converts to int, and quietly means a stretch of 1. A
 	// spacer does what the alignment was meant to.
-	//
-	// The buttons that stay for the whole call on the left, the ones that
-	// answer or end it on the right - "Accept" and "Call" go once the call
-	// is up, and nothing on the left moves when they do.
-	lh->addWidget(pbMic);
-	lh->addWidget(pbCamera);
-	lh->addWidget(pbFullScreen);
-	lh->addStretch(1);
 	lh->addWidget(pbAccept);
 	lh->addWidget(pbCall);
+	lh->addStretch(1);
 	lh->addWidget(pbHang);
+
+	// The microphone, camera and full screen buttons in a row of their own
+	// under it, centred
+	lm->addStretch(1);
+	lm->addWidget(pbMic);
+	lm->addWidget(pbCamera);
+	lm->addWidget(pbFullScreen);
+	lm->addStretch(1);
+
+	lc->addLayout(lh);
+	lc->addLayout(lm);
 	lv->addWidget(controlBar, 0);
 	setLayout(lv);
 
