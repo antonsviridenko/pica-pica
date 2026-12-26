@@ -66,7 +66,7 @@ ANDROID_ABIS=arm64-v8a android/build-dependencies.sh
 | Android NDK | 30.0.16248370 | — | the one Qt 6.12 is built and tested with |
 | SDK platform, build tools | android-37.0, 37.0.0 | — | what Qt 6.12 compiles its Java code against and packages with |
 | Qt (qtbase) | 6.12.1 | shared, per ABI + host | Qt on Android exists only as shared libraries; 6.12 for the window surface fix, see the script |
-| OpenSSL | 3.6.5 | static | |
+| OpenSSL | 4.1.1 | static | |
 | Opus | 1.5.2 | static | |
 | x264 | 2024-05-13 snapshot | static | software H.264 fallback |
 | libvpx | 1.16.0, VP9 only | static | software VP9; hardware VP9 encoding is rare on phones |

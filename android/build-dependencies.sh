@@ -138,7 +138,7 @@ ANDROID_BUILD_TOOLS_VERSION=37.0.0
 ANDROID_CMDLINE_TOOLS_ZIP=commandlinetools-linux-17093898_latest.zip
 ANDROID_CMDLINE_TOOLS_SHA1=004febf4fc1c08a429c3a8bb9811ce5b48c69652
 
-OPENSSL_VERSION=3.6.5
+OPENSSL_VERSION=4.1.1
 OPUS_VERSION=1.5.2
 # x264 has no releases, only its stable branch. This is the commit
 # distributions ship as the 2024-05-13 snapshot.
@@ -170,7 +170,7 @@ fi
 
 SOURCES=(
 	"${QT_SOURCES[@]}"
-	"openssl-$OPENSSL_VERSION.tar.gz|https://github.com/openssl/openssl/releases/download/openssl-$OPENSSL_VERSION/openssl-$OPENSSL_VERSION.tar.gz|a2157c2830efdec3788939b00c9b0638306d3f0bbb76dc4832ee503bb397df98"
+	"openssl-$OPENSSL_VERSION.tar.gz|https://github.com/openssl/openssl/releases/download/openssl-$OPENSSL_VERSION/openssl-$OPENSSL_VERSION.tar.gz|cb6a1080edd2f71fd0cf785d57df479fe67998aa166151f407cb50e50db8fc62"
 	"opus-$OPUS_VERSION.tar.gz|https://downloads.xiph.org/releases/opus/opus-$OPUS_VERSION.tar.gz|65c1d2f78b9f2fb20082c38cbe47c951ad5839345876e46941612ee87f9a7ce1"
 	"x264-$X264_VERSION.tar.bz2|https://code.videolan.org/videolan/x264/-/archive/$X264_COMMIT/x264-$X264_COMMIT.tar.bz2|2a1b197fd1fbc85045794f18c9353648a9ae3cbe194b7b92d523d096f9445464"
 	"libvpx-$LIBVPX_VERSION.tar.gz|https://github.com/webmproject/libvpx/archive/v$LIBVPX_VERSION.tar.gz|7a479a3c66b9f5d5542a4c6a1b7d3768a983b1e5c14c60a9396edc9b649e015c"
@@ -641,6 +641,9 @@ function build_openssl {
 	# pick <triple><api>-clang from PATH by themselves. -fPIC because the
 	# static libraries end up inside a shared library, which OpenSSL does not
 	# expect of a no-shared build.
+	#
+	# What an earlier version installed goes first: a header the new one no
+	# longer has would otherwise stay in include/openssl and be found.
 	(
 		cd "$src"
 		env PATH="$toolchain_dir/bin:$PATH" ANDROID_NDK_ROOT="$ndk_root" \
@@ -648,6 +651,12 @@ function build_openssl {
 			--prefix="$abi_prefix" --libdir=lib \
 			no-shared no-tests no-docs -fPIC
 		env PATH="$toolchain_dir/bin:$PATH" ANDROID_NDK_ROOT="$ndk_root" make -j"$JOBS"
+		rm -rf "$abi_prefix/include/openssl" "$abi_prefix/lib/cmake/OpenSSL" \
+			"$abi_prefix/lib/engines-"* "$abi_prefix/lib/ossl-modules" \
+			"$abi_prefix/bin/openssl" "$abi_prefix/bin/c_rehash"
+		rm -f "$abi_prefix/lib/libssl.a" "$abi_prefix/lib/libcrypto.a" \
+			"$abi_prefix/lib/pkgconfig/libssl.pc" "$abi_prefix/lib/pkgconfig/libcrypto.pc" \
+			"$abi_prefix/lib/pkgconfig/openssl.pc"
 		env PATH="$toolchain_dir/bin:$PATH" ANDROID_NDK_ROOT="$ndk_root" make install_sw
 	)
 }
