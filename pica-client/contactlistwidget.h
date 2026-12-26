@@ -39,6 +39,7 @@ public:
 	QAction *startcallAct;
 	QAction *viewcertAct;
 	QAction *showidAct;
+	QAction *copyidAct;
 	QAction *sendfileAct;
 	QAction *showblacklistAct;
 	QAction *movetoblacklistAct;
@@ -78,10 +79,14 @@ private slots:
 	void start_call();
 	void view_cert();
 	void show_id();
+	void copy_id();
 	void send_file();
 	void show_blacklist(bool checked);
 	void move_to_blacklist();
 	void remove_from_blacklist();
+	// Enables the actions on one contact - the ones on the main window's
+	// toolbar - only while a contact is selected
+	void update_contact_actions();
 
 	//void debug_onmsginput(QString msg, ChatWindow *sender_window);//debug remove after debug
 };

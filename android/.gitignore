@@ -1,0 +1,9 @@
+# Everything build-dependencies.sh downloads and builds
+/distfiles/
+/sdk/
+/build/
+/prefix/
+/build-qt5/
+/prefix-qt5/
+# What build_all.sh builds
+/build-all/

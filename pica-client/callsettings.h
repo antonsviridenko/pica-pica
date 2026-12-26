@@ -66,8 +66,9 @@ const int kDefaultCaptureFrameRate = 15;
 // The hardware paths video may be encoded or decoded through, as flags to
 // combine - one per checkbox on the "Video Devices" tab, and named after the
 // FFmpeg component behind each. Which of them a build offers depends on the
-// platform: VAAPI where there is libva, the rest on Windows only, and Direct3D
-// 12 only with an FFmpeg new enough to have it (HAVE_D3D12VA).
+// platform: VAAPI where there is libva, MediaCodec on Android, the rest on
+// Windows only, and Direct3D 12 only with an FFmpeg new enough to have it
+// (HAVE_D3D12VA).
 //
 // Each is a request rather than a guarantee. A path FFmpeg was built without,
 // one with no usable device, or one that will not open for the stream at hand
@@ -82,7 +83,10 @@ enum VideoAcceleration
 	VideoAccelerationMediaFoundation = 0x04,
 	// Decoding only: FFmpeg has no Direct3D 11 or DXVA2 encoders.
 	VideoAccelerationD3d11va         = 0x08,
-	VideoAccelerationDxva2           = 0x10
+	VideoAccelerationDxva2           = 0x10,
+	// Encoding and decoding, through FFmpeg's *_mediacodec encoders and
+	// decoders - separate codecs rather than a hwaccel of the usual ones.
+	VideoAccelerationMediaCodec      = 0x20
 };
 
 // Where the largest video we want to receive comes from - the recommended

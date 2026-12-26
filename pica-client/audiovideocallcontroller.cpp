@@ -24,6 +24,19 @@
 #include <QByteArray>
 #include <QDebug>
 #include <QMetaObject>
+#ifdef Q_OS_ANDROID
+#include <QPointer>
+#include "androidcompat.h"
+
+/* Android silences the microphone and stops the camera of an app in the
+   background, unless its foreground service says it is using them - see
+   PicaService.java. Only an app in front may say so, which it is when "Call"
+   or "Answer" is pressed. */
+static void keepCallInBackground(bool call)
+{
+	QJniObject::callStaticMethod<void>("im/picapica/client/PicaService", "setCall", "(Z)V", jboolean(call));
+}
+#endif
 
 
 AudioVideoCallController::AudioVideoCallController(QObject *parent)
@@ -359,6 +372,10 @@ void AudioVideoCallController::finishCall(bool notify_peer)
 	stopAudioPipeline();
 	stopVideoPipeline();
 
+#ifdef Q_OS_ANDROID
+	keepCallInBackground(false);
+#endif
+
 	if (!notify_peer)
 		return;
 
@@ -535,11 +552,56 @@ void AudioVideoCallController::call_from(QByteArray peer_id, QSize recommended_r
 	playRingTone();
 }
 
+#ifdef Q_OS_ANDROID
+/* Android asks the user for the microphone and the camera at run time, and
+   only the GUI thread can ask - the threads that open them cannot. Asked when
+   "Call" or "Answer" is pressed, so that the question comes up next to the
+   button that needs it. The call goes ahead whatever the answers: without a
+   microphone or a camera the capture side fails and says so, and the peer can
+   still be heard and seen.
+
+   One question at a time, microphone first: the answer calls slot again,
+   which asks the next one. The camera only on a phone that has one, which
+   need not be the case - see the manifest.
+
+   The answer only goes back to slot if the window it was asked for is still
+   the current one: a call that ended while the question was up, and one that
+   came in after it, are not the user's answer to anything. */
+bool AudioVideoCallController::askForPermissions(void (AudioVideoCallController::*slot)())
+{
+	using AndroidCompat::Permission;
+	using AndroidCompat::PermissionStatus;
+	Permission permission;
+
+	if (AndroidCompat::checkPermission(Permission::Microphone) == PermissionStatus::Undetermined)
+		permission = Permission::Microphone;
+	else if (AndroidCompat::checkPermission(Permission::Camera) == PermissionStatus::Undetermined &&
+	         !VideoDevice().Enumerate(CAPTURE).isEmpty())
+		permission = Permission::Camera;
+	else
+		return false;
+
+	QPointer<CallWindow> asked(callwindow);
+	AndroidCompat::requestPermission(permission, this, [this, asked, slot]() {
+		if (asked && asked == callwindow)
+			(this->*slot)();
+	});
+	return true;
+}
+#endif
+
 void AudioVideoCallController::initiate_call()
 {
 	/* "Call" pressed again while the first press is still ringing */
 	if (m_state != CallIdle)
 		return;
+
+#ifdef Q_OS_ANDROID
+	if (askForPermissions(&AudioVideoCallController::initiate_call))
+		return;
+
+	keepCallInBackground(true);
+#endif
 
 	m_state = CallDialing;
 	skynet->StartCall(m_peer_id, recommendedResolution());
@@ -551,6 +613,13 @@ void AudioVideoCallController::accept_call()
 {
 	if (m_state != CallRinging)
 		return;
+
+#ifdef Q_OS_ANDROID
+	if (askForPermissions(&AudioVideoCallController::accept_call))
+		return;
+
+	keepCallInBackground(true);
+#endif
 
 	stopTones();
 	skynet->AcceptCall(m_peer_id, recommendedResolution());

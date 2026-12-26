@@ -26,6 +26,9 @@
 #include <QDateTime>
 #include <QMessageBox>
 #include <QInputDialog>
+#ifdef Q_OS_ANDROID
+#include <QInputMethodEvent>
+#endif
 
 
 ChatWindow::ChatWindow(QByteArray peer_id, QString status) :
@@ -349,6 +352,26 @@ void TextSend::keyPressEvent(QKeyEvent *e)
 
 	QTextEdit::keyPressEvent(e);
 }
+
+#ifdef Q_OS_ANDROID
+// The on-screen keyboard's Enter key never reaches keyPressEvent(): the
+// keyboard commits a "\n" as text, like any letter. A commit of that alone is
+// Enter; a newline inside a longer one is pasted text, and stays.
+//
+// An on-screen keyboard has no Shift+Enter, so it cannot type a newline any
+// more. A hardware keyboard still can: its keys come as key events.
+void TextSend::inputMethodEvent(QInputMethodEvent *e)
+{
+	if (e->commitString() == QLatin1String("\n") && e->preeditString().isEmpty()
+	    && e->replacementLength() == 0)
+	{
+		emit send_pressed();
+		return;
+	}
+
+	QTextEdit::inputMethodEvent(e);
+}
+#endif
 
 void ChatWindow::show_history24h()
 {

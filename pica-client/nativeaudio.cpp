@@ -29,6 +29,11 @@ NativeAudioBackend *pica_create_coreaudio_backend();
 QList<MediaDeviceInfo> pica_enumerate_coreaudio(enum MediaDeviceStreamDirection dir);
 #endif
 
+#ifdef Q_OS_ANDROID
+NativeAudioBackend *pica_create_aaudio_backend();
+QList<MediaDeviceInfo> pica_enumerate_aaudio(enum MediaDeviceStreamDirection dir);
+#endif
+
 NativeAudioBackend::~NativeAudioBackend()
 {
 }
@@ -41,6 +46,10 @@ bool NativeAudioBackend::isAvailable(const QString &api)
 #endif
 #if defined(Q_OS_MACOS) || defined(Q_OS_MAC)
 	if (api == QLatin1String("coreaudio"))
+		return true;
+#endif
+#ifdef Q_OS_ANDROID
+	if (api == QLatin1String("aaudio"))
 		return true;
 #endif
 	Q_UNUSED(api)
@@ -57,6 +66,10 @@ NativeAudioBackend *NativeAudioBackend::create(const QString &api)
 	if (api == QLatin1String("coreaudio"))
 		return pica_create_coreaudio_backend();
 #endif
+#ifdef Q_OS_ANDROID
+	if (api == QLatin1String("aaudio"))
+		return pica_create_aaudio_backend();
+#endif
 	Q_UNUSED(api)
 	return nullptr;
 }
@@ -70,6 +83,10 @@ QList<MediaDeviceInfo> NativeAudioBackend::enumerate(const QString &api, enum Me
 #if defined(Q_OS_MACOS) || defined(Q_OS_MAC)
 	if (api == QLatin1String("coreaudio"))
 		return pica_enumerate_coreaudio(dir);
+#endif
+#ifdef Q_OS_ANDROID
+	if (api == QLatin1String("aaudio"))
+		return pica_enumerate_aaudio(dir);
 #endif
 	Q_UNUSED(api)
 	Q_UNUSED(dir)

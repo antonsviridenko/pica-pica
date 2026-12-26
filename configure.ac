@@ -83,6 +83,12 @@ AC_CHECK_LIB([pthread], [pthread_create])
 AC_ARG_ENABLE([node],
     AS_HELP_STRING([--disable-node], [Disable build of pica-node]))
 
+#pica-node is a server and Android a client platform, so an Android build
+#leaves it out unless asked for - and android/build-dependencies.sh builds
+#neither of the libevent and sqlite3 it would need
+AS_CASE([$host],
+	[*-linux-android*], [AS_IF([test "x$enable_node" = x], [enable_node=no])])
+
 AS_IF([test "x$enable_node" != "xno"], [
   PICA_NODE_ENABLED=yes
 ])
@@ -168,8 +174,38 @@ AS_IF([test "x$SQLITE3" != xyes],  [ AC_MSG_ERROR(["sqlite3 program not found"])
 #pica-client tests
 AS_IF([test "x$PICA_CLIENT_ENABLED" = "xyes"],[
 #AC_PROG_CXX
+#Qt 5 reaches Java through a module of its own, which Qt 6 merged into QtCore
+AS_CASE([$host],
+	[*-linux-android*],
+		[AS_IF([test "x$qt_version" = xqt5], [QT_MODULES="$QT_MODULES Qt5AndroidExtras"])])
 PKG_CHECK_MODULES([QT_DEPENDENCIES], [$QT_MODULES])
 AS_CASE([$host],
+	[*-linux-android*],
+		[
+		#ahead of the Linux case below, which the Android triplets match
+		#too: there is no ALSA on Android. Native libraries are linked for
+		#16 KB pages, which Android 15 devices can run with and Google Play
+		#requires; NDK r27 still defaults to 4 KB.
+		TARGET_OS=android
+		LDFLAGS="$LDFLAGS -Wl,-z,max-page-size=16384"
+		#Calls newer than ANDROID_API are made weak, to be guarded with
+		#__builtin_available(); one that is not guarded fails the build
+		#rather than the app on an older device. The Qt 5 build targets
+		#Android 8.1, where AAudio lacks some of what the Qt 6 one uses.
+		CPPFLAGS="$CPPFLAGS -D__ANDROID_UNAVAILABLE_SYMBOLS_ARE_WEAK__"
+		CXXFLAGS="$CXXFLAGS -Werror=unguarded-availability"
+		CFLAGS="$CFLAGS -Werror=unguarded-availability"
+		#PulseAudio and VAAPI do not exist there: not looked for unless
+		#asked for, rather than looked for and warned about
+		AS_IF([test "x$enable_pulse" = x], [enable_pulse=no])
+		AS_IF([test "x$enable_vaapi" = x], [enable_vaapi=no])
+		#the AAudio backend, the one way to the platform's echo
+		#cancellation there
+		PLATFORM_DEPS_LIBS="$PLATFORM_DEPS_LIBS -laaudio"
+		#the camera service, asked directly for what FFmpeg's
+		#android_camera demuxer cannot say about a camera
+		PLATFORM_DEPS_LIBS="$PLATFORM_DEPS_LIBS -lcamera2ndk"
+		],
 	[*-linux-*],
 		[
 		PKG_CHECK_MODULES([PLATFORM_DEPS],["alsa"])
@@ -205,6 +241,10 @@ AC_SUBST([QT_DEPENDENCIES_LIBS])
 QT_TOOL_PATH=$PATH
 AS_IF([test "x$qt_version" = xqt6],
 	[QT_TOOL_PATH=`$PKG_CONFIG --variable=libexecdir Qt6Core`$PATH_SEPARATOR$PATH])
+#Qt 5 names its tool directory host_bins. For an Android build that is the
+#one place its moc and uic are: Qt 5 builds them with each Qt for Android.
+AS_IF([test "x$qt_version" = xqt5 && test "x`$PKG_CONFIG --variable=host_bins Qt5Core`" != x],
+	[QT_TOOL_PATH=`$PKG_CONFIG --variable=host_bins Qt5Core`$PATH_SEPARATOR$PATH])
 AC_PATH_PROGS([UIC], [$QT_UIC_NAMES], [notfound], [$QT_TOOL_PATH])
 AC_PATH_PROGS([MOC], [$QT_MOC_NAMES], [notfound], [$QT_TOOL_PATH])
 #fail if not found ...
@@ -537,7 +577,91 @@ AC_MSG_RESULT([$PICA_WINDOWS_VERSION])
 AC_SUBST([PICA_WINDOWS_VERSION])
 AC_SUBST([PICA_WINDOWS_VERSION_COMMAS])
 
+#Android packaging. On Android pica-client is the shared library Qt's Java
+#side loads, and "make apk" hands it to androiddeployqt, which packages it
+#with the Qt libraries and plugins it uses through Gradle. What it needs to
+#know about the SDK, the NDK and Qt comes from the config.site
+#android/build-dependencies.sh writes - see android/README.md.
+#CONFIG_SITE is made precious so that config.status records it. Otherwise
+#the rerun make starts when configure.ac changes would come without it, and
+#without every setting below that it carries.
+AC_ARG_VAR([CONFIG_SITE], [site script to load, e.g. the one android/build-dependencies.sh writes])
+AC_ARG_VAR([ANDROID_SDK_ROOT], [Android SDK, for building the APK])
+AC_ARG_VAR([ANDROID_NDK_ROOT], [Android NDK, for building the APK])
+AC_ARG_VAR([ANDROID_API], [minimum Android API level the APK runs on])
+AC_ARG_VAR([ANDROID_PLATFORM], [Android SDK platform the APK is built against, e.g. android-37.0])
+AC_ARG_VAR([ANDROID_BUILD_TOOLS_VERSION], [Android SDK build tools to package with])
+AC_ARG_VAR([QT_ANDROID_DIR], [Qt for Android installation for this ABI])
+AC_ARG_VAR([QT_HOST_DIR], [host Qt of the same version, with androiddeployqt (Qt 5: the Qt for Android itself)])
+AC_ARG_VAR([ANDROID_TARGET_SDK], [Android API level the APK targets, by default ANDROID_PLATFORM's])
+AC_ARG_VAR([JAVA_HOME], [JDK for Gradle, 21 or newer])
+AC_ARG_VAR([GRADLE_USER_HOME], [Gradle's cache, with the Android Gradle plugin (default: ~/.gradle)])
+
+AS_IF([test "x$TARGET_OS" = xandroid && test "x$PICA_CLIENT_ENABLED" = xyes], [
+	#ANDROID_NDK_TRIPLE: the name of the ABI's directories in the NDK, which
+	#for 32-bit ARM is not the compiler's armv7a-linux-androideabi
+	AS_CASE([$host_cpu],
+		[aarch64], [ANDROID_ABI=arm64-v8a ANDROID_NDK_TRIPLE=aarch64-linux-android],
+		[x86_64],  [ANDROID_ABI=x86_64 ANDROID_NDK_TRIPLE=x86_64-linux-android],
+		[armv7*],  [ANDROID_ABI=armeabi-v7a ANDROID_NDK_TRIPLE=arm-linux-androideabi],
+		[AC_MSG_ERROR([no Android ABI known for $host_cpu - arm64-v8a, x86_64 and armeabi-v7a are supported])])
+
+	#androiddeployqt's "qt": Qt 6's takes one installation per ABI, Qt 5's
+	#one installation
+	AS_IF([test "x$qt_version" = xqt5],
+		[ANDROID_DEPLOYMENT_QT="\"$QT_ANDROID_DIR\""],
+		[ANDROID_DEPLOYMENT_QT="{ \"$ANDROID_ABI\": \"$QT_ANDROID_DIR\" }"])
+
+	for pica_android_var in ANDROID_SDK_ROOT ANDROID_NDK_ROOT ANDROID_API ANDROID_PLATFORM \
+	                        ANDROID_BUILD_TOOLS_VERSION QT_ANDROID_DIR QT_HOST_DIR JAVA_HOME
+	do
+		eval "pica_android_value=\$$pica_android_var"
+		AS_IF([test "x$pica_android_value" = x],
+			[AC_MSG_ERROR([$pica_android_var is not set. An Android build is configured with the config.site that android/build-dependencies.sh writes: CONFIG_SITE=.../android/prefix/$ANDROID_ABI/share/config.site])])
+	done
+
+	AC_PATH_PROG([ANDROIDDEPLOYQT], [androiddeployqt], [notfound], [$QT_HOST_DIR/bin])
+	AS_IF([test "x$ANDROIDDEPLOYQT" = xnotfound],
+		[AC_MSG_ERROR([androiddeployqt not found in $QT_HOST_DIR/bin])])
+
+	#the NDK's prebuilt toolchain directory is named after the machine it
+	#runs on, and androiddeployqt wants that name
+	AC_MSG_CHECKING([for the NDK host name])
+	ANDROID_NDK_HOST=`uname -s | tr A-Z a-z`-`uname -m`
+	AS_IF([test -d "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/$ANDROID_NDK_HOST"],
+		[AC_MSG_RESULT([$ANDROID_NDK_HOST])],
+		[AC_MSG_ERROR([$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/$ANDROID_NDK_HOST does not exist])])
+
+	#targetSdkVersion is the API level alone: platforms have been named
+	#with a minor version as well since API 36.1, android-37.0 say. The
+	#Qt 5 config.site sets a lower one, see android/build-dependencies.sh.
+	AS_IF([test "x$ANDROID_TARGET_SDK" = x],
+		[ANDROID_TARGET_SDK=`echo "$ANDROID_PLATFORM" | sed -e 's/^android-//' -e 's/\..*$//'`])
+
+	#Besides Qt, webrtc-audio-processing is the one shared library the APK
+	#carries; androiddeployqt only finds Qt's libraries by itself
+	AC_MSG_CHECKING([for libraries to package besides Qt's])
+	ANDROID_EXTRA_LIBS=
+	pica_android_lib="`$PKG_CONFIG --variable=libdir webrtc-audio-processing-$WEBRTC_AUDIO_PROCESSING_MAJOR`/libwebrtc-audio-processing-$WEBRTC_AUDIO_PROCESSING_MAJOR.so"
+	AS_IF([test -f "$pica_android_lib"], [ANDROID_EXTRA_LIBS=$pica_android_lib])
+	AC_MSG_RESULT([${ANDROID_EXTRA_LIBS:-none}])
+
+	#versionCode has to be an integer that grows with every release; the
+	#four numbers of the Windows version above make one
+	PICA_ANDROID_VERSION_CODE=`echo "$PICA_WINDOWS_VERSION" | awk -F. '{ print $1 * 1000000 + $2 * 10000 + $3 * 100 + $4 }'`
+])
+
+AC_SUBST([ANDROID_ABI])
+AC_SUBST([ANDROID_NDK_TRIPLE])
+AC_SUBST([ANDROID_DEPLOYMENT_QT])
+AC_SUBST([ANDROID_NDK_HOST])
+AC_SUBST([ANDROID_TARGET_SDK])
+AC_SUBST([ANDROID_EXTRA_LIBS])
+AC_SUBST([PICA_ANDROID_VERSION_CODE])
+
 AM_CONDITIONAL([TARGET_WINDOWS], [test x$TARGET_OS = xwindows])
 AM_CONDITIONAL([TARGET_DARWIN], [test x$TARGET_OS = xdarwin])
-AC_CONFIG_FILES([Makefile windows/installer32.nsi windows/installer64.nsi windows/pica-client.exe.manifest windows/pica-node.exe.manifest])
+AM_CONDITIONAL([TARGET_ANDROID], [test x$TARGET_OS = xandroid])
+AM_CONDITIONAL([ANDROID_QT5], [test x$TARGET_OS = xandroid && test x$qt_version = xqt5])
+AC_CONFIG_FILES([Makefile windows/installer32.nsi windows/installer64.nsi windows/pica-client.exe.manifest windows/pica-node.exe.manifest android/deployment-settings.json])
 AC_OUTPUT

@@ -282,6 +282,10 @@ private:
 	// the GPU or the CPU ended up doing the encoding and decoding.
 	QLabel *videoTestStatus;
 	QString videoTestFormat;
+	// The rate in videoTestFormat, kept for when the picture changes size
+	// in the middle of the test - see setVideoTestFormat().
+	double videoTestFrameRate;
+	void setVideoTestFormat(const QString &codec, int width, int height);
 	QString videoTestPathReport;
 	QCheckBox *cbPreferCompressed;
 #ifdef HAVE_VAAPI
@@ -305,6 +309,10 @@ private:
 	QCheckBox *cbMediaFoundationEncoding;
 	QCheckBox *cbD3d11vaDecoding;
 	QCheckBox *cbDxva2Decoding;
+#endif
+#ifdef Q_OS_ANDROID
+	QCheckBox *cbMediaCodecEncoding;
+	QCheckBox *cbMediaCodecDecoding;
 #endif
 	// Greys out a checkbox for a path the FFmpeg the client runs with was
 	// built without, saying so in its tooltip, rather than letting it be

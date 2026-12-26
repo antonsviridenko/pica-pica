@@ -156,15 +156,21 @@ static QString NameFromSubjectLine(QString subject_line)
 {
 	QRegularExpressionMatch m;
 
+	// "oneline" puts a name in double quotes when it starts or ends with a
+	// space, which RFC 2253 wants escaped - as in CN = "Alice ", the trailing
+	// space a phone's keyboard leaves after a completed word. The quotes are
+	// taken off for the expressions below, which do not allow them, and the
+	// spaces once the name is out.
 	QString name = subject_line;
+	name.replace(QRegularExpression("CN = \"([^\"\r\n]*)\""), "CN = \\1");
 
 	if ((m = QRegularExpression(REGEXOLD).match(name)).hasMatch())
 	{
-		name = m.captured(1);
+		name = m.captured(1).trimmed();
 	}
 	else if ((m = QRegularExpression(REGEXNEW).match(name)).hasMatch())
 	{
-		name = m.captured(1);
+		name = m.captured(1).trimmed();
 	}
 
 	return name;

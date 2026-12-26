@@ -29,7 +29,10 @@
 #include <QMessageBox>
 #include <QContextMenuEvent>
 #include <QInputDialog>
+#include <QLabel>
 #include <QTimer>
+#include <QClipboard>
+#include <QGuiApplication>
 
 ContactListWidget::ContactListWidget(QWidget *parent) :
 	QListWidget(parent)
@@ -61,6 +64,12 @@ ContactListWidget::ContactListWidget(QWidget *parent) :
 	showidAct = new QAction(tr("Show Pica Pica &ID"), this);
 	connect(showidAct, SIGNAL(triggered()), this, SLOT(show_id()));
 
+	// The text names the contact, see contextMenuEvent(); the tool tip is
+	// what the toolbar button shows
+	copyidAct = new QAction(this);
+	copyidAct->setToolTip(tr("Copy Contact's ID"));
+	connect(copyidAct, SIGNAL(triggered()), this, SLOT(copy_id()));
+
 	sendfileAct = new QAction(tr("Send &File"), this);
 	connect(sendfileAct, SIGNAL(triggered()), this, SLOT(send_file()));
 
@@ -74,9 +83,22 @@ ContactListWidget::ContactListWidget(QWidget *parent) :
 	removefromblacklistAct = new QAction(tr("&Remove From Blacklist"), this);
 	connect(removefromblacklistAct, SIGNAL(triggered()), this, SLOT(remove_from_blacklist()));
 
+	// What the buttons of the main window's contact toolbar show instead of
+	// the text
+	startchatAct->setIconText("💬");
+	startcallAct->setIconText("📞");
+	sendfileAct->setIconText("📤");
+	copyidAct->setIconText("📋");
+	viewcertAct->setIconText("📜");
+	delcontactAct->setIconText("➖");
+	movetoblacklistAct->setIconText("⛔");
+
 	connect(this, SIGNAL(itemDoubleClicked(QListWidgetItem*)), this, SLOT(start_chat()));
+	connect(this, SIGNAL(itemSelectionChanged()), this, SLOT(update_contact_actions()));
+	connect(this, SIGNAL(currentItemChanged(QListWidgetItem*, QListWidgetItem*)), this, SLOT(update_contact_actions()));
 
 	setContactsStorage(new Contacts(config_dbname, Accounts::GetCurrentAccount().id));
+	update_contact_actions();
 }
 
 ContactListWidget::~ContactListWidget()
@@ -103,6 +125,14 @@ void ContactListWidget::contextMenuEvent(QContextMenuEvent *event)
 		menu.addAction(startcallAct);
 		menu.addAction(viewcertAct);
 		menu.addAction(showidAct);
+
+		// The name is empty until the contact's certificate arrives; a lone &
+		// in it would turn into a mnemonic
+		QString name = wgitem_to_recs.value(this->itemAt(event->pos())).name;
+		copyidAct->setText(name.isEmpty() ? tr("C&opy This Contact's ID 📋")
+		                   : tr("C&opy %1's ID 📋").arg(name.replace('&', "&&")));
+		menu.addAction(copyidAct);
+
 		menu.addAction(sendfileAct);
 
 		if (wgitem_to_recs.value(this->itemAt(event->pos())).type == Contacts::blacklisted)
@@ -157,11 +187,23 @@ void ContactListWidget::setContactsStorage(Contacts *ct, bool show_blacklisted)
 
 void ContactListWidget::add_contact()
 {
-	bool ok;
-	QString input = QInputDialog::getText(this, tr("Add New Contact"),
-			tr("<b>It is very important to make sure this ID actually belongs to the person you want to talk to.</b><br>Pica Pica ID: "), QLineEdit::Normal, NULL, &ok);
+	QInputDialog d(this);
 
-	if (ok && !input.isEmpty())
+	d.setWindowTitle(tr("Add New Contact"));
+	d.setLabelText(tr("<b>It is very important to make sure this ID actually belongs to the person you want to talk to.</b>"
+	                  "<br><br>To check it, make a video call once the contact is added and read your IDs aloud to each other. "
+	                  "Each of you compares what you hear with the ID on your own screen."
+	                  "<br><br>Pica Pica ID: "));
+	// Unwrapped, the warning runs off a phone screen
+	if (QLabel *label = d.findChild<QLabel*>())
+		label->setWordWrap(true);
+
+	if (d.exec() != QDialog::Accepted)
+		return;
+
+	QString input = d.textValue();
+
+	if (!input.isEmpty())
 	{
 		QByteArray user_id = QByteArray::fromBase64(input.toLatin1()).left(PICA_ID_SIZE);
 
@@ -239,6 +281,24 @@ void ContactListWidget::add_contact_id(const QByteArray &user_id)
 Contacts::ContactRecord ContactListWidget::currentRecord() const
 {
 	return wgitem_to_recs.value(currentItem());
+}
+
+void ContactListWidget::update_contact_actions()
+{
+	// The actions work on the current item, but only a selected one counts:
+	// Ctrl+click can unselect it while it stays current
+	const bool contact_selected = currentItem() && currentItem()->isSelected()
+	                              && wgitem_to_recs.contains(currentItem());
+
+	delcontactAct->setEnabled(contact_selected);
+	startchatAct->setEnabled(contact_selected);
+	startcallAct->setEnabled(contact_selected);
+	sendfileAct->setEnabled(contact_selected);
+	copyidAct->setEnabled(contact_selected);
+	viewcertAct->setEnabled(contact_selected);
+	// "Show Blacklisted Contacts" lists the blacklisted ones too
+	movetoblacklistAct->setEnabled(contact_selected
+	                               && currentRecord().type != Contacts::blacklisted);
 }
 
 void ContactListWidget::del_contact()
@@ -334,6 +394,14 @@ void ContactListWidget::show_id()
 	d.exec();
 }
 
+void ContactListWidget::copy_id()
+{
+	const Contacts::ContactRecord rec = currentRecord();
+
+	if (!rec.id.isEmpty())
+		QGuiApplication::clipboard()->setText(rec.id.toBase64());
+}
+
 void ContactListWidget::Reload()
 {
 	setContactsStorage(storage);
@@ -349,6 +417,16 @@ void ContactListWidget::move_to_blacklist()
 	const Contacts::ContactRecord rec = currentRecord();
 
 	if (rec.id.isEmpty())
+		return;
+
+	QMessageBox mbx;
+	mbx.setText(tr("Are you sure you want to move user \"%1\" to the blacklist?").arg(currentItem()->text()));
+	mbx.setIcon(QMessageBox::Question);
+	mbx.addButton(QMessageBox::Yes);
+	mbx.addButton(QMessageBox::No);
+	mbx.setDefaultButton(QMessageBox::No);
+
+	if (QMessageBox::Yes != mbx.exec())
 		return;
 
 	storage->SetContactType(rec.id, Contacts::blacklisted);

@@ -51,6 +51,18 @@ EXTRA_DIST = 	iniparser/LICENSE \
 			windows/picapica.ico \
 			apple/Info.plist \
 			apple/picapica.icns \
+			android/README.md \
+			android/build-dependencies.sh \
+			android/build_all.sh \
+			android/deployment-settings.json.in \
+			android/package/AndroidManifest.xml \
+			android/package/src/im/picapica/client/PicaActivity.java \
+			android/package/src/im/picapica/client/PicaAudio.java \
+			android/package/src/im/picapica/client/PicaCamera.java \
+			android/package/src/im/picapica/client/PicaNotifications.java \
+			android/package/src/im/picapica/client/PicaService.java \
+			android/package/qt5/AndroidManifest.xml \
+			android/package/qt5/src/im/picapica/client/PicaActivity.java \
 			pica-client/icons/icon_16x16.png \
 			pica-client/icons/icon_32x32.png \
 			pica-client/icons/icon_48x48.png
@@ -199,6 +211,7 @@ pica-client/nativeaudio.cpp \
 pica-client/nativeaudio.h \
 pica-client/nativeaudio_wasapi.cpp \
 pica-client/nativeaudio_coreaudio.cpp \
+pica-client/nativeaudio_aaudio.cpp \
 pica-client/videodevice.cpp \
 pica-client/videodevice.h \
 pica-client/videoscaler.cpp \
@@ -293,6 +306,33 @@ if TARGET_WINDOWS
 pica_client_pica_client_LDADD += windows/pica-client.o
 endif
 
+# On Android an app is a shared library, which Qt's Java side loads and calls
+# main() in. The program keeps its sources and flags and is only linked as a
+# shared object; "make apk" copies it to the name androiddeployqt expects.
+# --no-undefined, because a shared library otherwise links fine with symbols
+# missing and only fails when the app starts on the device. -Bsymbolic,
+# because FFmpeg's aarch64 assembly addresses its own tables with relocations
+# a shared library only allows against symbols that bind locally; nothing
+# outside calls into this library but Qt's loader, for main(), and the JVM,
+# for the native methods of the Java classes in android/package/src.
+if TARGET_ANDROID
+pica_client_pica_client_LDFLAGS = -shared -Wl,-soname,libpica-client_$(ANDROID_ABI).so -Wl,--no-undefined -Wl,-Bsymbolic
+
+# What it takes for windows laid out for a desktop to work on a phone
+pica_client_pica_client_SOURCES += \
+pica-client/androidwindows.cpp \
+pica-client/androidwindows.h
+
+# Java and run time permissions, for Qt 6 and Qt 5 alike
+pica_client_pica_client_SOURCES += \
+pica-client/androidcompat.cpp \
+pica-client/androidcompat.h
+
+# The cameras, as the camera service lists them - see VideoDevice
+pica_client_pica_client_SOURCES += \
+pica-client/videoandroid.cpp
+endif
+
 # Listing PulseAudio sources and sinks in the settings dialog. The two
 # native backend sources above are compiled unconditionally and are empty
 # preprocessor-wise on the platforms they are not for, but libpulse is a
@@ -380,6 +420,66 @@ deploy: pica-client/pica-client
 	macdeployqt PicaPicaMessenger.app -verbose=3
 	hdiutil create -srcfolder PicaPicaMessenger.app PicaPicaMessenger.dmg
 	hdiutil internet-enable -yes PicaPicaMessenger.dmg
+
+if TARGET_ANDROID
+# "make apk" builds a debug APK, signed with the debug key Gradle keeps in
+# ~/.android/debug.keystore and installable for testing; "make apk-release"
+# an unsigned release one, to be signed with apksigner. Both are left in the
+# build directory as pica-client-<version>-<abi>[-release-unsigned].apk.
+#
+# androiddeployqt works in two directories. android-package/ is the package
+# source directory - the manifest, the Java sources, the launcher and
+# notification icons and the data files the app reads, put together here
+# from the source tree. The data files, the ones installed into
+# share/pica-client elsewhere, go to assets/pica-client/, where main.cpp looks
+# for them. android-build/ is the
+# Gradle project androiddeployqt generates, with pica-client's library under
+# libs/<abi>/ where it looks for it; it is kept between runs so that Gradle
+# can work incrementally. A Qt 5 build has android/package/qt5/ laid over the
+# package source directory: Qt 5's manifest and activity.
+ANDROID_PACKAGE_DIR = android-package
+ANDROID_BUILD_DIR = android-build
+ANDROID_APP_LIBRARY = $(ANDROID_BUILD_DIR)/libs/$(ANDROID_ABI)/libpica-client_$(ANDROID_ABI).so
+# Gradle updates an existing APK in place, and leaves the space of every
+# entry it replaced behind as dead space in the file - a 68 MB APK grows by
+# the size of pica-client's library with each rebuild - so the previous one
+# goes first.
+ANDROIDDEPLOYQT_RUN = rm -f $(ANDROID_BUILD_DIR)/build/outputs/apk/*/*.apk && \
+	gradle_user_home='$(GRADLE_USER_HOME)' && \
+	JAVA_HOME='$(JAVA_HOME)' GRADLE_USER_HOME="$${gradle_user_home:-$$HOME/.gradle}" $(ANDROIDDEPLOYQT) \
+	--input android/deployment-settings.json --output $(ANDROID_BUILD_DIR) \
+	--android-platform $(ANDROID_PLATFORM) --jdk '$(JAVA_HOME)' --gradle
+
+android-package-prepare: pica-client/pica-client android/deployment-settings.json
+	rm -rf $(ANDROID_PACKAGE_DIR)
+	$(MKDIR_P) $(ANDROID_PACKAGE_DIR)/assets/pica-client $(ANDROID_PACKAGE_DIR)/res/drawable
+	cp $(srcdir)/android/package/AndroidManifest.xml $(ANDROID_PACKAGE_DIR)/
+	cp -R $(srcdir)/android/package/src $(ANDROID_PACKAGE_DIR)/
+	cp $(srcdir)/pica-client/picapica-icon-fly.png $(ANDROID_PACKAGE_DIR)/res/drawable/icon.png
+	cp $(srcdir)/pica-client/picapica-icon-fly.png $(ANDROID_PACKAGE_DIR)/res/drawable/notification_online.png
+	cp $(srcdir)/pica-client/picapica-icon-sit.png $(ANDROID_PACKAGE_DIR)/res/drawable/notification_offline.png
+	cp $(dist_pkgpicaclient_DATA:%=$(srcdir)/%) $(ANDROID_PACKAGE_DIR)/assets/pica-client/
+if ANDROID_QT5
+	cp -R $(srcdir)/android/package/qt5/. $(ANDROID_PACKAGE_DIR)/
+endif
+	$(MKDIR_P) $(ANDROID_BUILD_DIR)/libs/$(ANDROID_ABI)
+	cp pica-client/pica-client $(ANDROID_APP_LIBRARY)
+
+apk: android-package-prepare
+	$(ANDROIDDEPLOYQT_RUN)
+	cp $(ANDROID_BUILD_DIR)/build/outputs/apk/debug/$(ANDROID_BUILD_DIR)-debug.apk \
+		pica-client-$(VERSION)-$(ANDROID_ABI).apk
+
+apk-release: android-package-prepare
+	$(ANDROIDDEPLOYQT_RUN) --release
+	cp $(ANDROID_BUILD_DIR)/build/outputs/apk/release/$(ANDROID_BUILD_DIR)-release-unsigned.apk \
+		pica-client-$(VERSION)-$(ANDROID_ABI)-release-unsigned.apk
+
+clean-local:
+	rm -rf $(ANDROID_PACKAGE_DIR) $(ANDROID_BUILD_DIR) pica-client-*.apk
+
+.PHONY: android-package-prepare apk apk-release
+endif
 
 endif
 #####################################

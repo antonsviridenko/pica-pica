@@ -216,6 +216,12 @@ CallSettings CallSettings::load()
 	if (st.loadValue("video.dxva2_decoding", 0).toBool())
 		cs.videoDecodingAcceleration |= VideoAccelerationDxva2;
 #endif
+#ifdef Q_OS_ANDROID
+	if (st.loadValue("video.mediacodec_encoding", 0).toBool())
+		cs.videoEncodingAcceleration |= VideoAccelerationMediaCodec;
+	if (st.loadValue("video.mediacodec_decoding", 0).toBool())
+		cs.videoDecodingAcceleration |= VideoAccelerationMediaCodec;
+#endif
 
 	// A stored value that makes no sense - a hand-edited database, or a
 	// setting written by a build that offered something this one does not -

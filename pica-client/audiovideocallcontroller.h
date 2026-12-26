@@ -160,6 +160,12 @@ private:
 	// is still ringing here.
 	void finishCall(bool notify_peer);
 
+#ifdef Q_OS_ANDROID
+	// Asks for the microphone or the camera if the user has not been asked
+	// yet, and then calls slot again with the answer. Returns whether it asked.
+	bool askForPermissions(void (AudioVideoCallController::*slot)());
+#endif
+
 private slots:
 	// button handlers
 	void initiate_call();

@@ -719,6 +719,14 @@ int PICA_send_msg(struct PICA_c2c *chn, char *buf, unsigned int len);
 //filename - ASCII or UTF-8 encoded string
 int PICA_send_file(struct PICA_c2c *chn, const char *filepath);
 int PICA_accept_file(struct PICA_c2c *chan, char *filename, unsigned int filenamesize);
+#ifdef __ANDROID__
+/* Same as PICA_send_file() and PICA_accept_file(), for a file the caller has
+   already opened - Android hands out content:// URIs rather than paths. The
+   descriptor is taken over whether the call succeeds or not; filename is
+   the bare name the peer is shown. */
+int PICA_send_file_fd(struct PICA_c2c *chn, int fd, const char *filename);
+int PICA_accept_file_fd(struct PICA_c2c *chan, int fd);
+#endif
 int PICA_deny_file(struct PICA_c2c *chan);
 // if sending != 0 then pause sending file, else pause receiving file
 int PICA_pause_file(struct PICA_c2c *chan, int sending);

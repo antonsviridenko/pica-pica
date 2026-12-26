@@ -138,6 +138,39 @@ void pica_merge_capture_rates(VideoCaptureFormat &entry, const QString &codec,
 // preference order - that order is what pixelFormats is then arranged to match.
 void pica_finish_capture_format(VideoCaptureFormat &entry);
 
+// Turns a picture clockwise by 90, 180 or 270 degrees into dst, which has to
+// be allocated already, in src's pixel format and at src's size - width and
+// height swapped for a quarter turn. For a camera whose sensor is mounted
+// sideways, which a phone's is. Takes the planar and semi-planar formats with
+// the same chroma subsampling both ways, which covers everything Android's
+// camera delivers - NV12, NV21, YUV420P. False, with dst untouched, for any
+// other format or angle.
+bool pica_rotate_frame(const struct AVFrame *src, struct AVFrame *dst, int degrees);
+
+// Puts an H.264 or HEVC encoder's parameter sets back in front of every
+// keyframe, for an encoder that sends them only once, ahead of its first frame
+// - as MediaCodec's do. A receiver starts decoding a call's stream in the
+// middle, its decoder opening only once the 0x75 has arrived, and a stream
+// changes size underneath it; either way it needs the sets with the next
+// keyframe or it never shows a picture. See also applyLiveEncoderOptions() in
+// videodevice.cpp, which asks the same of the software encoders.
+class VideoParameterSetRepeater
+{
+public:
+	// codec is the FFmpeg codec name, "h264" or "hevc". Anything else passes
+	// through unchanged, VP9 having no parameter sets to repeat.
+	explicit VideoParameterSetRepeater(const QString &codec = QString());
+
+	// One encoded frame in Annex B form. A frame carrying parameter sets
+	// comes back as it is and replaces the ones kept; a keyframe without them
+	// comes back with the kept ones in front.
+	QByteArray process(const QByteArray &frame, bool keyframe);
+
+private:
+	enum { NoParameterSets, H264, Hevc } m_codec;
+	QByteArray m_sets;
+};
+
 // Video counterpart of AudioDevice: a single instance is dedicated to one
 // direction - either capture+encode (Capture(), reading from a local camera)
 // or decode (Play(), fed from the network via enqueueFrame()). Each instance
@@ -178,7 +211,8 @@ public:
 	//
 	// acceleration is a set of VideoAcceleration flags naming the hardware
 	// encoders that may be tried, in this order when several are set: VAAPI,
-	// Direct3D 12, Media Foundation. Each is a request, not a guarantee: one not
+	// Direct3D 12, Media Foundation, MediaCodec - no platform has more than
+	// two of them. Each is a request, not a guarantee: one not
 	// built in, without usable hardware, or that will not open is passed over
 	// for the next, and with none left capture encodes in software. Flags for
 	// decoding-only paths are ignored.
@@ -241,6 +275,9 @@ public:
 	// comes up is the one used - whether the GPU can decode the particular
 	// stream is only found out from the stream itself, and a GPU that cannot
 	// leaves decoding in software rather than moving on to the next API.
+	// MediaCodec, on Android, is the exception: its decoder is a codec of its
+	// own, which says whether it takes the stream when it is opened, and one
+	// that will not open leaves decoding in software too.
 	//
 	// useVaapiRender additionally keeps the decoded frames on the GPU and emits
 	// them through hwFrameReady() instead of frameReady(), for a renderer that

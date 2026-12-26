@@ -22,6 +22,7 @@
 #include <QComboBox>
 #include <QSystemTrayIcon>
 #include <QPushButton>
+#include <QToolBar>
 
 #include "contacts.h"
 #include "contactlistwidget.h"
@@ -45,9 +46,11 @@ protected:
 
 private:
 	void createMenus();
+	void createContactToolBar();
 
 	Ui::MainWindow *ui;
 	ContactListWidget *contact_list;
+	QToolBar *contact_tools;
 	QComboBox *status;
 	QListWidget *notifications;
 	QPushButton *bt_showhide_notifications;

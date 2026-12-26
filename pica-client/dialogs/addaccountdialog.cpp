@@ -21,7 +21,15 @@
 #include <QFileDialog>
 #include <QMessageBox>
 #include <QProcess>
-#include "../../PICA_client.h"
+#include "../accounts.h"
+
+#ifdef Q_OS_ANDROID
+// Qt knows no MIME type for *.pem and asks the system picker for
+// application/octet-stream, which greys out the .pem files there
+static const char pem_filter[] = "";
+#else
+static const char pem_filter[] = "PEM file (*.pem)";
+#endif
 
 AddAccountDialog::AddAccountDialog(QWidget *parent) :
 	QDialog(parent)
@@ -60,6 +68,12 @@ AddAccountDialog::AddAccountDialog(QWidget *parent) :
 	grid->addWidget(btCancel, 6, 1, 1, 1, Qt::AlignLeft);
 	//===========
 	rb_copyfiles->setChecked(true);
+#ifdef Q_OS_ANDROID
+	// The picked files are content:// URIs, readable only until the app exits
+	// and never by the C core, which opens the account files by path
+	rb_copyfiles->hide();
+	rb_readinplace->hide();
+#endif
 
 	btOK->setMaximumWidth(90);
 	btCancel->setMaximumWidth(90);
@@ -84,9 +98,7 @@ void AddAccountDialog::OK()
 			return;
 		}
 
-		QByteArray id(PICA_ID_SIZE, 0);
-
-		if (!PICA_get_id_from_cert_file(cert_filename->text().toUtf8().constData(), (unsigned char*)id.data()))
+		if (Accounts::IdFromCertFile(cert_filename->text()).isEmpty())
 		{
 			QMessageBox mbx;
 			mbx.setText(tr("Invalid certificate file"));
@@ -106,12 +118,12 @@ void AddAccountDialog::Cancel()
 
 void AddAccountDialog::browse_cert()
 {
-	cert_filename->setText(QFileDialog::getOpenFileName(this, tr("Select Pica Pica Certificate"), "", "PEM file (*.pem)"));
+	cert_filename->setText(QFileDialog::getOpenFileName(this, tr("Select Pica Pica Certificate"), "", pem_filter));
 }
 
 void AddAccountDialog::browse_pkey()
 {
-	pkey_filename->setText(QFileDialog::getOpenFileName(this, tr("Select Private Key"), "", "PEM file (*.pem)"));
+	pkey_filename->setText(QFileDialog::getOpenFileName(this, tr("Select Private Key"), "", pem_filter));
 }
 
 QString AddAccountDialog::GetCertFilename()

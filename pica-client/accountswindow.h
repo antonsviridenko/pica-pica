@@ -35,6 +35,7 @@ private:
 	QPushButton *bt_registernew;
 	QPushButton *bt_addimport;
 	QPushButton *bt_delete;
+	QPushButton *bt_exit;
 
 	Accounts accounts;
 	QList<Accounts::AccountRecord> L;
