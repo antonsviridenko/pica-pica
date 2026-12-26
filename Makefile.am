@@ -55,6 +55,7 @@ EXTRA_DIST = 	iniparser/LICENSE \
 			apple/picapica.icns \
 			android/README.md \
 			android/build-dependencies.sh \
+			android/build_all.sh \
 			android/deployment-settings.json.in \
 			android/package/AndroidManifest.xml \
 			android/package/src/im/picapica/client/PicaActivity.java \

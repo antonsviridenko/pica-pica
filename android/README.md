@@ -10,6 +10,7 @@ settings for `androiddeployqt` — is produced here and by configure instead.
 | | |
 |---|---|
 | `build-dependencies.sh` | Downloads and builds everything pica-client links against, and the Android SDK and NDK. Run once; reruns build only what is missing. |
+| `build_all.sh` | Runs `build-dependencies.sh` for every target (Qt 5: armeabi-v7a, arm64-v8a, x86_64; Qt 6: arm64-v8a, x86_64) and builds an APK of each, and with a keystore an Android App Bundle for Google Play. See [Building everything](#building-everything). |
 
 ## Host requirements
 
@@ -134,6 +135,26 @@ android/sdk/build-tools/36.0.0/apksigner sign --ks <keystore> \
 
 The first `make apk` has Gradle download itself and the Android Gradle
 plugin into `~/.gradle`.
+
+## Building everything
+
+```sh
+android/build_all.sh                          # debug-signed APKs
+android/build_all.sh pica-upload.jks [ALIAS]  # signed APKs and the bundle
+```
+
+builds the dependencies of all five targets, configures a build directory
+per target in `android/build-all/` and leaves the packages in
+`android/build-all/packages/`: an APK per target and, given a keystore, an
+Android App Bundle (`.aab`) of the two Qt 6 targets, which is what Google
+Play takes for new apps. The keystore password is asked for once, or taken
+from `PICA_KEYSTORE_PASSWORD`. `TARGETS="qt6-arm64-v8a qt6-x86_64"` builds
+only those. When the source tree is configured in-tree, the files git tracks
+are copied to `android/build-all/source/` and built from there.
+
+For Google Play the keystore holds the upload key; Play App Signing re-signs
+the app with a key Google keeps. The Qt 5 targets are for installing by hand:
+they target API 34, below what Google Play accepts for new apps.
 
 ## Running it
 
