@@ -40,6 +40,9 @@ AddContactBar::AddContactBar(QByteArray peer_id, QWidget *parent) :
 	QPushButton *btYes = new QPushButton(tr("Yes"), this);
 	QPushButton *btNo = new QPushButton(tr("No"), this);
 	QPushButton *btBlacklist = new QPushButton(tr("Add to blacklist"), this);
+	// Ends nothing that is going on now - hanging up or denying the file
+	// is a decision of its own
+	btBlacklist->setToolTip(tr("Refuse messages, calls and files from this peer from now on"));
 
 	layout->setContentsMargins(0, 0, 0, 0);
 	layout->addWidget(lbQuestion);

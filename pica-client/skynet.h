@@ -183,6 +183,7 @@ private:
 	void reset_c2c_reconnect_timeout(QByteArray peer_id);
 	void flush_queues(QByteArray to);
 	struct PICA_c2c *find_active_chan(QByteArray peer_id);
+	bool is_blacklisted(QByteArray peer_id);
 	QList<QByteArray> filter_existing_chans(QList<QByteArray> peer_ids);
 	bool open_account();
 	void active_filetransfers_up(QByteArray peer, bool sending);

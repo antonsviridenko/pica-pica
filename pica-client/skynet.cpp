@@ -375,6 +375,17 @@ void SkyNet::node_status_changed(Nodes::NodeRecord nr, bool alive)
 	nodes->UpdateStatus(nr, alive);
 }
 
+// Asked on the network thread each time a peer tries to reach us, rather than
+// kept in memory, so that a change to the blacklist counts from the next try.
+// Nothing already going on - a call, a transfer - is affected by it.
+bool SkyNet::is_blacklisted(QByteArray peer_id)
+{
+	Contacts cnt(config_dbname, Accounts::GetCurrentAccount().id, network_sql_connection_name);
+	Contacts::ContactType type;
+
+	return cnt.GetContactType(peer_id, type) && type == Contacts::blacklisted;
+}
+
 void SkyNet::verify_peer_cert(QByteArray peer_id, QString cert_pem, bool *verified)
 {
 //    ViewCertDialog vcd;
@@ -1634,9 +1645,16 @@ void SkyNet::emit_CallReceptionReported(QByteArray peer_id, CallReceptionReport 
 
 void SkyNet::newmsg_cb(const unsigned char *peer_id, const char *msgbuf, unsigned int nb, int type)
 {
+	QByteArray peer((const char*)peer_id, PICA_ID_SIZE);
+
+	// Dropped. The core acknowledges the message whatever happens here, so
+	// for the sender it is delivered and is not sent again.
+	if (skynet->is_blacklisted(peer))
+		return;
+
 	QString msg = QString::fromUtf8(msgbuf, nb);
 
-	skynet->emit_MessageReceived(QByteArray((const char*)peer_id, PICA_ID_SIZE), msg);
+	skynet->emit_MessageReceived(peer, msg);
 }
 
 void SkyNet::msgok_cb(const unsigned char *peer_id)
@@ -1672,9 +1690,12 @@ void SkyNet::c2c_failed(const unsigned char *peer_id)
 	}
 }
 
+// Only the connections a node relays to us come through here - a direct one
+// does not - so what a blacklisted peer tries over a connection is refused
+// again in newmsg_cb(), accept_file_cb() and incoming_call_cb().
 int SkyNet::accept_cb(const unsigned char *caller_id)
 {
-	return 1; //implement blacklist
+	return !skynet->is_blacklisted(QByteArray((const char*)caller_id, PICA_ID_SIZE));
 }
 
 void SkyNet::notfound_cb(const unsigned char *callee_id)
@@ -1724,8 +1745,13 @@ int SkyNet::peer_cert_verify_cb(const unsigned char *peer_id, const char *cert_p
 
 int SkyNet::accept_file_cb(const unsigned char *peer_id, uint64_t file_size, const char *filename, unsigned int filename_size)
 {
-	skynet->emit_IncomingFileRequestReceived(QByteArray((const char*)peer_id, PICA_ID_SIZE),
-	        file_size, QString::fromUtf8(filename, filename_size));
+	QByteArray peer((const char*)peer_id, PICA_ID_SIZE);
+
+	// the core denies the file
+	if (skynet->is_blacklisted(peer))
+		return 0;
+
+	skynet->emit_IncomingFileRequestReceived(peer, file_size, QString::fromUtf8(filename, filename_size));
 
 	return 2;//??? accept later code
 }
@@ -1856,7 +1882,28 @@ void SkyNet::direct_c2c_established_cb(const unsigned char *peer_id, const char 
 
 void SkyNet::incoming_call_cb(const unsigned char *peer_id, uint16_t width, uint16_t height)
 {
-	skynet->emit_IncomingCall(QByteArray((const char*)peer_id, PICA_ID_SIZE), QSize(width, height));
+	QByteArray peer((const char*)peer_id, PICA_ID_SIZE);
+
+	if (skynet->is_blacklisted(peer))
+	{
+		// Rejected from inside procmsg_CALLREQ(), which is done with the
+		// call once it has called this - the way the core denies a file
+		// right after accept_file_cb() has refused it.
+		//
+		// Not knowing which connection the call came in on, every one to
+		// the peer is tried; PICA_reject_call() leaves alone those that
+		// are not ringing.
+		for (struct PICA_c2c *chan = skynet->active_nodelink ? skynet->active_nodelink->chan_list_head : NULL;
+		     chan; chan = chan->next)
+		{
+			if (memcmp(chan->peer_id, peer_id, PICA_ID_SIZE) == 0)
+				PICA_reject_call(chan);
+		}
+
+		return;
+	}
+
+	skynet->emit_IncomingCall(peer, QSize(width, height));
 }
 
 void SkyNet::call_picked_up_cb(const unsigned char *peer_id, uint16_t width, uint16_t height)
