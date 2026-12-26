@@ -3461,6 +3461,44 @@ void process_c2n_write(evutil_socket_t s, short event, void *arg)
 				//ERR_CHECK //no certificate
 				kill_ptr = i_ptr;
 			}
+			else
+			{
+				EVP_PKEY *pubkey;
+				RSA *rsa = NULL;
+
+				if ((pubkey = X509_get_pubkey(client_cert)))
+				{
+					rsa = EVP_PKEY_get1_RSA(pubkey);
+					EVP_PKEY_free(pubkey);
+				}
+#if OPENSSL_VERSION_NUMBER < 0x10100000L
+				if (!rsa || !rsa->n || BN_num_bits(rsa->n) < PICA_RSA_MINKEYSIZE)
+#else
+				if (!rsa || RSA_bits(rsa) < PICA_RSA_MINKEYSIZE)
+#endif
+				{
+					PICA_error("Rejecting client certificate without an RSA key of at least %i bits", PICA_RSA_MINKEYSIZE);
+					kill_ptr = i_ptr;
+				}
+
+				RSA_free(rsa);
+			}
+
+			/* On c2n connections the client takes the TLS server role and
+			 * supplies the DH group, see c2n_stage5_starttls() in PICA_client.c.
+			 */
+			{
+				EVP_PKEY *dhkey = NULL;
+
+				if (!SSL_get_server_tmp_key(i_ptr->ssl_comm, &dhkey)
+				        || EVP_PKEY_bits(dhkey) < PICA_DH_MINKEYSIZE)
+				{
+					PICA_error("Rejecting client DH group smaller than %i bits", PICA_DH_MINKEYSIZE);
+					kill_ptr = i_ptr;
+				}
+
+				EVP_PKEY_free(dhkey);
+			}
 
 			ret = PICA_id_from_X509(client_cert, i_ptr->id);
 
@@ -3491,7 +3529,7 @@ void process_c2n_write(evutil_socket_t s, short event, void *arg)
 				client_attach_multi_secondary(primary, i_ptr);
 				client_tree_print(client_tree_root);
 			}
-			else
+			else if (!kill_ptr)
 			{
 				ret = client_tree_add(i_ptr);
 				i_ptr->state = PICA_CLSTATE_CONNECTED;

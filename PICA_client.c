@@ -454,15 +454,38 @@ int PICA_verify_peer_cert_common(X509 **peer_cert, SSL *ssl, const unsigned char
 		return PICA_ERRNOPEERCERT;
 
 	rsa = EVP_PKEY_get1_RSA(pubkey);
+	EVP_PKEY_free(pubkey);
 #if OPENSSL_VERSION_NUMBER < 0x10100000L
 	if (!rsa || !rsa->n || BN_num_bits(rsa->n) < PICA_RSA_MINKEYSIZE)
 #else
 	if (!rsa || RSA_bits(rsa) < PICA_RSA_MINKEYSIZE)
 #endif
+	{
+		RSA_free(rsa);
 		return PICA_ERRNOPEERCERT;
+	}
 
 	RSA_free(rsa);
-	EVP_PKEY_free(pubkey);
+
+	/* The DH group is chosen by whichever end takes the TLS server role, so
+	 * only the TLS client end has a peer's group to check - a server uses its
+	 * own parameters. Every PICA_TLS_CIPHERLIST suite is DHE, so the server's
+	 * temporary key is always a DH one.
+	 */
+	if (!SSL_is_server(ssl))
+	{
+		EVP_PKEY *dhkey = NULL;
+		int dhbits;
+
+		if (!SSL_get_server_tmp_key(ssl, &dhkey))
+			return PICA_ERRSSL;
+
+		dhbits = EVP_PKEY_bits(dhkey);
+		EVP_PKEY_free(dhkey);
+
+		if (dhbits < PICA_DH_MINKEYSIZE)
+			return PICA_ERRSSL;
+	}
 
 	if (PICA_id_from_X509(*peer_cert, idbuf) == 0)
 	{
@@ -3733,7 +3756,7 @@ static void process_directc2c(struct PICA_c2n *c2n, fd_set *rfds, fd_set *wfds)
 
 					if (ret != PICA_OK)
 					{
-						fprintf(stderr, "directc2c: connection to %s failed: the certificate is not the peer's\n", addrstr);
+						fprintf(stderr, "directc2c: connection to %s failed: the peer's certificate or DH group was refused\n", addrstr);
 						d->state = PICA_DIRECTC2C_CONNSTATE_FAILED;
 						break;
 					}
