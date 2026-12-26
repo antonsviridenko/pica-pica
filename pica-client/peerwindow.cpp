@@ -24,8 +24,8 @@
 #include <QLabel>
 #include <QCloseEvent>
 
-PeerWindow::PeerWindow(QByteArray peer_id, QString title_format, QWidget *parent) :
-	QWidget(parent), peer_id_(peer_id), title_format_(title_format),
+PeerWindow::PeerWindow(QByteArray peer_id, QString title_format, QString title_arg, QWidget *parent) :
+	QWidget(parent), peer_id_(peer_id), title_format_(title_format), title_arg_(title_arg),
 	lbPeerName(0), lbConnStatus(0), addctbar(0)
 {
 	setWindowIcon(picapica_ico_sit);
@@ -52,10 +52,17 @@ void PeerWindow::refresh_peer()
 {
 	Contacts ct(config_dbname, Accounts::GetCurrentAccount().id);
 	QString id = peer_id_.toBase64();
+	QString peer;
 
 	contact_name_ = ct.GetContactName(peer_id_);
+	peer = contact_name_.isEmpty() ? id : contact_name_ + " - " + id;
 
-	setWindowTitle(title_format_.arg(contact_name_.isEmpty() ? id : contact_name_ + " - " + id));
+	// Both in one arg(), so that a % in the peer's name or in title_arg is
+	// not taken for a placeholder
+	if (title_arg_.isNull())
+		setWindowTitle(title_format_.arg(peer));
+	else
+		setWindowTitle(title_format_.arg(peer, title_arg_));
 
 	if (lbPeerName)
 		lbPeerName->setText(peerDisplayName());

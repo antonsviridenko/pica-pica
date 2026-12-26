@@ -54,8 +54,10 @@ public slots:
 	void request_attention();
 
 protected:
-	// title_format has a %1 for the peer's name and ID
-	PeerWindow(QByteArray peer_id, QString title_format, QWidget *parent = 0);
+	// title_format has a %1 for the peer's name and ID, and a %2 for
+	// title_arg if one is given
+	PeerWindow(QByteArray peer_id, QString title_format, QString title_arg = QString(),
+	           QWidget *parent = 0);
 
 	// The contact name, or the whole ID of a peer with no name
 	QString peerName() const;
@@ -74,6 +76,7 @@ private slots:
 
 private:
 	QString title_format_;
+	QString title_arg_;
 	QString contact_name_;
 	QLabel *lbPeerName;
 	QLabel *lbConnStatus;

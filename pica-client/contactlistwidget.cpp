@@ -18,7 +18,7 @@
 #include "globals.h"
 #include "dialogs/viewcertdialog.h"
 #include "dialogs/showpicaiddialog.h"
-#include "dialogs/filetransferdialog.h"
+#include "filetransferwindow.h"
 #include "msguirouter.h"
 #include "filetransfercontroller.h"
 #include "audiovideocallcontroller.h"

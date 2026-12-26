@@ -39,7 +39,7 @@ FileTransferController::FileTransferController(QObject *parent) :
 
 	// Connected once here rather than per transfer: connecting again for
 	// every transfer ran the slots once more each time, and a second run of
-	// a slot that removes the dialog found nothing in the map.
+	// a slot that removes the window found nothing in the map.
 	connect(skynet, SIGNAL(OutgoingFilePaused(QByteArray)), this, SLOT(file_paused_outgoing(QByteArray)));
 	connect(skynet, SIGNAL(OutgoingFileResumed(QByteArray)), this, SLOT(file_resumed_outgoing(QByteArray)));
 	connect(skynet, SIGNAL(OutgoingFileCancelled(QByteArray)), this, SLOT(file_cancelled_outgoing(QByteArray)));
@@ -55,7 +55,7 @@ FileTransferController::FileTransferController(QObject *parent) :
 
 void FileTransferController::file_peer_disconnected(QByteArray peer_id)
 {
-	QPointer<FileTransferDialog> ftd;
+	QPointer<FileTransferWindow> ftd;
 
 	if ((ftd = ftdialogs_in.take(peer_id)))
 		ftd->peerDisconnected();
@@ -72,12 +72,12 @@ void FileTransferController::file_finished_incoming(QByteArray peer_id)
 void FileTransferController::file_finished_outgoing(QByteArray peer_id)
 {
 	if (ftdialogs_out.remove(peer_id))
-		qDebug() << "outgoing file transfer finished, removing dialog pointer\n";
+		qDebug() << "outgoing file transfer finished, removing window pointer\n";
 }
 
 void FileTransferController::file_progress(QByteArray peer_id, quint64 bytes_sent, quint64 bytes_received)
 {
-	QPointer<FileTransferDialog> ftd;
+	QPointer<FileTransferWindow> ftd;
 
 	if (bytes_received > 0)
 	{
@@ -93,7 +93,7 @@ void FileTransferController::file_progress(QByteArray peer_id, quint64 bytes_sen
 
 void FileTransferController::file_request(QByteArray peer_id, quint64 file_size, QString filename)
 {
-	FileTransferDialog *ftd = new FileTransferDialog(peer_id, filename, file_size, FileTransferDialog::RECEIVING);
+	FileTransferWindow *ftd = new FileTransferWindow(peer_id, filename, file_size, FileTransferWindow::RECEIVING);
 
 	ftdialogs_in[peer_id] = ftd;
 	fnames[peer_id] = filename;
@@ -106,23 +106,23 @@ void FileTransferController::file_request(QByteArray peer_id, quint64 file_size,
 
 void FileTransferController::file_accepted_by_peer(QByteArray peer_id)
 {
-	QPointer<FileTransferDialog> ftd = ftdialogs_out.value(peer_id);
+	QPointer<FileTransferWindow> ftd = ftdialogs_out.value(peer_id);
 
 	if (ftd)
-		ftd->setTransferStatus(FileTransferDialog::SENDINGFILE);
+		ftd->setTransferStatus(FileTransferWindow::SENDINGFILE);
 }
 
 void FileTransferController::file_denied_by_peer(QByteArray peer_id)
 {
-	QPointer<FileTransferDialog> ftd = ftdialogs_out.take(peer_id);
+	QPointer<FileTransferWindow> ftd = ftdialogs_out.take(peer_id);
 
 	if (ftd)
-		ftd->setTransferStatus(FileTransferDialog::DENIED);
+		ftd->setTransferStatus(FileTransferWindow::DENIED);
 }
 
 void FileTransferController::file_paused_incoming(QByteArray peer_id)
 {
-	QPointer<FileTransferDialog> ftd = ftdialogs_in.value(peer_id);
+	QPointer<FileTransferWindow> ftd = ftdialogs_in.value(peer_id);
 
 	if (ftd)
 		ftd->pausedByPeer();
@@ -130,7 +130,7 @@ void FileTransferController::file_paused_incoming(QByteArray peer_id)
 
 void FileTransferController::file_resumed_incoming(QByteArray peer_id)
 {
-	QPointer<FileTransferDialog> ftd = ftdialogs_in.value(peer_id);
+	QPointer<FileTransferWindow> ftd = ftdialogs_in.value(peer_id);
 
 	if (ftd)
 		ftd->resumedByPeer();
@@ -138,7 +138,7 @@ void FileTransferController::file_resumed_incoming(QByteArray peer_id)
 
 void FileTransferController::file_cancelled_incoming(QByteArray peer_id)
 {
-	QPointer<FileTransferDialog> ftd = ftdialogs_in.take(peer_id);
+	QPointer<FileTransferWindow> ftd = ftdialogs_in.take(peer_id);
 
 	if (ftd)
 		ftd->cancelledByPeer();
@@ -146,7 +146,7 @@ void FileTransferController::file_cancelled_incoming(QByteArray peer_id)
 
 void FileTransferController::file_ioerror_incoming(QByteArray peer_id)
 {
-	QPointer<FileTransferDialog> ftd = ftdialogs_in.take(peer_id);
+	QPointer<FileTransferWindow> ftd = ftdialogs_in.take(peer_id);
 
 	if (ftd)
 		ftd->ioError();
@@ -154,7 +154,7 @@ void FileTransferController::file_ioerror_incoming(QByteArray peer_id)
 
 void FileTransferController::file_paused_outgoing(QByteArray peer_id)
 {
-	QPointer<FileTransferDialog> ftd = ftdialogs_out.value(peer_id);
+	QPointer<FileTransferWindow> ftd = ftdialogs_out.value(peer_id);
 
 	if (ftd)
 		ftd->pausedByPeer();
@@ -162,7 +162,7 @@ void FileTransferController::file_paused_outgoing(QByteArray peer_id)
 
 void FileTransferController::file_resumed_outgoing(QByteArray peer_id)
 {
-	QPointer<FileTransferDialog> ftd = ftdialogs_out.value(peer_id);
+	QPointer<FileTransferWindow> ftd = ftdialogs_out.value(peer_id);
 
 	if (ftd)
 		ftd->resumedByPeer();
@@ -170,7 +170,7 @@ void FileTransferController::file_resumed_outgoing(QByteArray peer_id)
 
 void FileTransferController::file_cancelled_outgoing(QByteArray peer_id)
 {
-	QPointer<FileTransferDialog> ftd = ftdialogs_out.take(peer_id);
+	QPointer<FileTransferWindow> ftd = ftdialogs_out.take(peer_id);
 
 	if (ftd)
 		ftd->cancelledByPeer();
@@ -178,7 +178,7 @@ void FileTransferController::file_cancelled_outgoing(QByteArray peer_id)
 
 void FileTransferController::file_ioerror_outgoing(QByteArray peer_id)
 {
-	QPointer<FileTransferDialog> ftd = ftdialogs_out.take(peer_id);
+	QPointer<FileTransferWindow> ftd = ftdialogs_out.take(peer_id);
 
 	if (ftd)
 		ftd->ioError();
@@ -186,7 +186,7 @@ void FileTransferController::file_ioerror_outgoing(QByteArray peer_id)
 
 void FileTransferController::file_accepted_by_me(QByteArray peer_id)
 {
-	QPointer<FileTransferDialog> ftd = ftdialogs_in.value(peer_id);
+	QPointer<FileTransferWindow> ftd = ftdialogs_in.value(peer_id);
 
 	if (!ftd)
 		return;
@@ -194,18 +194,23 @@ void FileTransferController::file_accepted_by_me(QByteArray peer_id)
 	QString filePathToSave = QFileDialog::getSaveFileName(ftd, tr("Save received file to"),
 	                         fnames[peer_id], tr("Any file (* *.*)"));
 
+	// No file chosen. Accepting with no file to write to would fail and deny
+	// the file; the window still has the offer to accept or deny instead.
+	if (filePathToSave.isEmpty())
+		return;
+
 	skynet->AcceptFile(peer_id, filePathToSave);
 
 	// The save dialog runs its own event loop, during which the peer may
-	// have gone away and taken the transfer dialog with it.
+	// have gone away and taken the transfer window with it.
 	if (!ftd)
 		return;
 
-	connect(ftd, SIGNAL(cancelledFile(QByteArray, FileTransferDialog*)), this, SLOT(file_cancelled_by_me(QByteArray, FileTransferDialog*)));
-	connect(ftd, SIGNAL(pausedFile(QByteArray, FileTransferDialog*)), this, SLOT(file_paused_by_me(QByteArray, FileTransferDialog*)));
-	connect(ftd, SIGNAL(resumedFile(QByteArray, FileTransferDialog*)), this, SLOT(file_resumed_by_me(QByteArray, FileTransferDialog*)));
+	connect(ftd, SIGNAL(cancelledFile(QByteArray, FileTransferWindow*)), this, SLOT(file_cancelled_by_me(QByteArray, FileTransferWindow*)));
+	connect(ftd, SIGNAL(pausedFile(QByteArray, FileTransferWindow*)), this, SLOT(file_paused_by_me(QByteArray, FileTransferWindow*)));
+	connect(ftd, SIGNAL(resumedFile(QByteArray, FileTransferWindow*)), this, SLOT(file_resumed_by_me(QByteArray, FileTransferWindow*)));
 
-	ftd->setTransferStatus(FileTransferDialog::RECEIVINGFILE);
+	ftd->setTransferStatus(FileTransferWindow::RECEIVINGFILE);
 }
 
 void FileTransferController::file_denied_by_me(QByteArray peer_id)
@@ -215,11 +220,11 @@ void FileTransferController::file_denied_by_me(QByteArray peer_id)
 	ftdialogs_in.remove(peer_id);
 }
 
-void FileTransferController::file_cancelled_by_me(QByteArray peer_id, FileTransferDialog *from)
+void FileTransferController::file_cancelled_by_me(QByteArray peer_id, FileTransferWindow *from)
 {
 	bool sending = true;
 
-	if (from->getTransferDirection() == FileTransferDialog::RECEIVING)
+	if (from->getTransferDirection() == FileTransferWindow::RECEIVING)
 	{
 		ftdialogs_in.remove(peer_id);
 
@@ -233,21 +238,21 @@ void FileTransferController::file_cancelled_by_me(QByteArray peer_id, FileTransf
 	skynet->CancelFile(peer_id, sending);
 }
 
-void FileTransferController::file_paused_by_me(QByteArray peer_id, FileTransferDialog *from)
+void FileTransferController::file_paused_by_me(QByteArray peer_id, FileTransferWindow *from)
 {
 	bool sending = true;
 
-	if (from->getTransferDirection() == FileTransferDialog::RECEIVING)
+	if (from->getTransferDirection() == FileTransferWindow::RECEIVING)
 		sending = false;
 
 	skynet->PauseFile(peer_id, sending);
 }
 
-void FileTransferController::file_resumed_by_me(QByteArray peer_id, FileTransferDialog *from)
+void FileTransferController::file_resumed_by_me(QByteArray peer_id, FileTransferWindow *from)
 {
 	bool sending = true;
 
-	if (from->getTransferDirection() == FileTransferDialog::RECEIVING)
+	if (from->getTransferDirection() == FileTransferWindow::RECEIVING)
 		sending = false;
 
 	skynet->ResumeFile(peer_id, sending);
@@ -283,13 +288,13 @@ void FileTransferController::send_file(QByteArray peer_id)
 
 	skynet->SendFile(peer_id, filepath);
 
-	FileTransferDialog *ftd = new FileTransferDialog(peer_id, fi.fileName(), fi.size(), FileTransferDialog::SENDING);
+	FileTransferWindow *ftd = new FileTransferWindow(peer_id, fi.fileName(), fi.size(), FileTransferWindow::SENDING);
 
 	ftdialogs_out[peer_id] = ftd;
 
-	connect(ftd, SIGNAL(cancelledFile(QByteArray, FileTransferDialog*)), this, SLOT(file_cancelled_by_me(QByteArray, FileTransferDialog*)));
-	connect(ftd, SIGNAL(pausedFile(QByteArray, FileTransferDialog*)), this, SLOT(file_paused_by_me(QByteArray, FileTransferDialog*)));
-	connect(ftd, SIGNAL(resumedFile(QByteArray, FileTransferDialog*)), this, SLOT(file_resumed_by_me(QByteArray, FileTransferDialog*)));
+	connect(ftd, SIGNAL(cancelledFile(QByteArray, FileTransferWindow*)), this, SLOT(file_cancelled_by_me(QByteArray, FileTransferWindow*)));
+	connect(ftd, SIGNAL(pausedFile(QByteArray, FileTransferWindow*)), this, SLOT(file_paused_by_me(QByteArray, FileTransferWindow*)));
+	connect(ftd, SIGNAL(resumedFile(QByteArray, FileTransferWindow*)), this, SLOT(file_resumed_by_me(QByteArray, FileTransferWindow*)));
 
 	ftd->show();
 }

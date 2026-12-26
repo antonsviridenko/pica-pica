@@ -232,8 +232,8 @@ pica-client/dialogs/viewcertdialog.cpp \
 pica-client/dialogs/viewcertdialog.h \
 pica-client/dialogs/showpicaiddialog.cpp \
 pica-client/dialogs/showpicaiddialog.h \
-pica-client/dialogs/filetransferdialog.cpp \
-pica-client/dialogs/filetransferdialog.h \
+pica-client/filetransferwindow.cpp \
+pica-client/filetransferwindow.h \
 pica-client/dialogs/settingsdialog.cpp \
 pica-client/dialogs/settingsdialog.h \
 pica-client/dialogs/nodesdialog.cpp \
@@ -266,7 +266,7 @@ moc_openssllib.cpp \
 moc_picaactioncenter.cpp \
 moc_picasystray.cpp \
 moc_registeraccountdialog.cpp \
-moc_filetransferdialog.cpp \
+moc_filetransferwindow.cpp \
 moc_audiovideocallcontroller.cpp \
 moc_skynet.cpp \
 moc_directlistener.cpp \

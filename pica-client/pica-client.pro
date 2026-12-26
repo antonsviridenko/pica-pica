@@ -47,7 +47,7 @@ SOURCES += main.cpp\
     ../PICA_id.c \
     dhparam.cpp \
     dialogs/showpicaiddialog.cpp \
-    dialogs/filetransferdialog.cpp \
+    filetransferwindow.cpp \
     filetransfercontroller.cpp \
     sound.cpp \
     dialogs/settingsdialog.cpp \
@@ -97,7 +97,7 @@ HEADERS  += mainwindow.h \
     ../PICA_id.h \
     dhparam.h \
     dialogs/showpicaiddialog.h \
-    dialogs/filetransferdialog.h \
+    filetransferwindow.h \
     filetransfercontroller.h \
     sound.h \
     dialogs/settingsdialog.h \

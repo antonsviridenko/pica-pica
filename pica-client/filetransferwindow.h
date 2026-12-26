@@ -14,17 +14,19 @@
 	You should have received a copy of the GNU General Public License
 	along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
-#ifndef FILETRANSFERDIALOG_H
-#define FILETRANSFERDIALOG_H
+#ifndef FILETRANSFERWINDOW_H
+#define FILETRANSFERWINDOW_H
 
-#include <QDialog>
+#include "peerwindow.h"
 #include <QProgressBar>
 #include <QLabel>
 #include <QPushButton>
 #include <QTimer>
 #include <QByteArray>
 
-class FileTransferDialog : public QDialog
+class QCloseEvent;
+
+class FileTransferWindow : public PeerWindow
 {
 	Q_OBJECT
 public:
@@ -47,7 +49,7 @@ public:
 		FINISHED
 	};
 
-	explicit FileTransferDialog(QByteArray peer_id, QString filename, quint64 size,
+	explicit FileTransferWindow(QByteArray peer_id, QString filename, quint64 size,
 	                            TransferDirection drct, QWidget *parent = 0);
 
 	TransferDirection getTransferDirection()
@@ -58,7 +60,6 @@ public:
 
 private:
 	QLabel *lbFilename;
-	QLabel *lbPeer;
 	QLabel *lbProgressStatus;
 	QLabel *lbTransferSpeed;
 	QLabel *lbRemainingTime;
@@ -67,11 +68,16 @@ private:
 	QPushButton *leftbutton;
 	QPushButton *rightbutton;
 
-	QByteArray peer_id_;
-	QString peer_name_;
 	TransferDirection dir_;
 	QString filename_;
 	quint64 filesize_;
+
+	// What the buttons do follows from these, never from what they say
+	TransferStatus status_;
+	// Each side lifts only its own pause, and the transfer goes on once
+	// neither has one
+	bool paused_by_me_;
+	bool paused_by_peer_;
 
 	double percents;
 	quint64 progress_;
@@ -80,12 +86,21 @@ private:
 	static QString bytestoHumanBase2(quint64 bytes);
 	static QString bytestoHumanBase10(quint64 bytes);
 	static QString timeLeft(quint64 seconds);
+	static bool isTerminal(TransferStatus st);
+
+	bool isOffer() const;
+	TransferStatus runningStatus() const;
+	void updateButtons();
+	void deny();
+	bool cancel();
+
+	void closeEvent(QCloseEvent *e) override;
 
 	QTimer *timer;
 signals:
-	void pausedFile(QByteArray peer_id, FileTransferDialog *sender);
-	void resumedFile(QByteArray peer_id, FileTransferDialog *sender);
-	void cancelledFile(QByteArray peer_id, FileTransferDialog *sender);
+	void pausedFile(QByteArray peer_id, FileTransferWindow *sender);
+	void resumedFile(QByteArray peer_id, FileTransferWindow *sender);
+	void cancelledFile(QByteArray peer_id, FileTransferWindow *sender);
 	void acceptedFile(QByteArray peer_id);
 	void deniedFile(QByteArray peer_id);
 
@@ -105,4 +120,4 @@ private slots:
 
 };
 
-#endif // FILETRANSFERDIALOG_H
+#endif // FILETRANSFERWINDOW_H

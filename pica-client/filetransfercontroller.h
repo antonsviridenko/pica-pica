@@ -20,7 +20,7 @@
 #include <QObject>
 #include <QMap>
 #include <QPointer>
-#include "dialogs/filetransferdialog.h"
+#include "filetransferwindow.h"
 
 class FileTransferController : public QObject
 {
@@ -32,11 +32,11 @@ signals:
 
 private:
 
-	// A dialog in a final state deletes itself when the user closes it,
-	// which can happen while it is still listed here (denied by peer, or
-	// any path that misses the removal), so hold them through QPointer.
-	QMap<QByteArray, QPointer<FileTransferDialog> > ftdialogs_in;
-	QMap<QByteArray, QPointer<FileTransferDialog> > ftdialogs_out;
+	// A window deletes itself when the user closes it, which can happen
+	// while it is still listed here (denied by peer, or any path that misses
+	// the removal), so hold them through QPointer.
+	QMap<QByteArray, QPointer<FileTransferWindow> > ftdialogs_in;
+	QMap<QByteArray, QPointer<FileTransferWindow> > ftdialogs_out;
 
 	QMap<QByteArray, QString> fnames;
 
@@ -62,12 +62,12 @@ public slots:
 	void file_finished_incoming(QByteArray peer_id);
 	void file_peer_disconnected(QByteArray peer_id);
 
-	//from me (file transfer dialog shown to user) to remote peer
+	//from me (file transfer window shown to user) to remote peer
 	void file_accepted_by_me(QByteArray peer_id);
 	void file_denied_by_me(QByteArray peer_id);
-	void file_cancelled_by_me(QByteArray peer_id, FileTransferDialog *from);
-	void file_paused_by_me(QByteArray peer_id, FileTransferDialog *from);
-	void file_resumed_by_me(QByteArray peer_id, FileTransferDialog *from);
+	void file_cancelled_by_me(QByteArray peer_id, FileTransferWindow *from);
+	void file_paused_by_me(QByteArray peer_id, FileTransferWindow *from);
+	void file_resumed_by_me(QByteArray peer_id, FileTransferWindow *from);
 
 	void send_file(QByteArray peer_id);
 
