@@ -194,6 +194,7 @@ CallSettings CallSettings::load()
 
 	cs.startMicrophoneMuted = st.loadValue("call.start_microphone_muted", 0).toBool();
 	cs.startCameraOff = st.loadValue("call.start_camera_off", 0).toBool();
+	cs.showSelfPreview = st.loadValue("call.show_self_preview", 1).toBool();
 
 	// Only the keys this build has checkboxes for: a database carried over
 	// from another platform must not switch on a path that cannot exist here.

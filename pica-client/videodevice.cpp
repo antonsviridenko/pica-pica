@@ -1979,6 +1979,94 @@ static AVRational cameraFrameRate(AVStream *in_st, int fallbackRate)
 	return fr;
 }
 
+static AVPixelFormat swscaleSourceFormat(AVPixelFormat format, bool *fullRange);
+
+// The call window's preview of what is being sent, see setDisplaySize(): a
+// camera frame converted to RGB32 and fitted to the preview's area in the one
+// pass libswscale makes over it. Kept for the length of a capture for its
+// scaler, which is only rebuilt when the frames or the area change.
+class CapturePreview
+{
+public:
+	CapturePreview()
+		: m_sws(nullptr), m_srcWidth(0), m_srcHeight(0), m_srcFormat(AV_PIX_FMT_NONE),
+		  m_loggedError(false) {}
+	~CapturePreview() { if (m_sws) sws_freeContext(m_sws); }
+
+	// Null when there is nothing to show.
+	QImage convert(const AVFrame *frame, QSize area);
+
+private:
+	SwsContext *m_sws;
+	int m_srcWidth;
+	int m_srcHeight;
+	int m_srcFormat;
+	QSize m_target;
+	bool m_loggedError;
+};
+
+QImage CapturePreview::convert(const AVFrame *frame, QSize area)
+{
+	const QSize target = VideoScaler::fitted(QSize(frame->width, frame->height), area);
+
+	if (target.isEmpty())
+		return QImage();
+
+	if (!m_sws || frame->width != m_srcWidth || frame->height != m_srcHeight ||
+	    frame->format != m_srcFormat || target != m_target)
+	{
+		if (m_sws)
+			sws_freeContext(m_sws);
+
+		bool srcFullRange = false;
+		const AVPixelFormat srcFormat = swscaleSourceFormat((AVPixelFormat)frame->format, &srcFullRange);
+
+		// AV_PIX_FMT_0RGB32 is laid out exactly as QImage::Format_RGB32, see
+		// decode().
+		m_sws = sws_getContext(frame->width, frame->height, srcFormat,
+		                       target.width(), target.height(), AV_PIX_FMT_0RGB32,
+		                       SWS_BILINEAR, nullptr, nullptr, nullptr);
+
+		if (!m_sws)
+		{
+			if (!m_loggedError)
+			{
+				qWarning() << "Could not set up the call preview scaler";
+				m_loggedError = true;
+			}
+			return QImage();
+		}
+
+		// See Preview()
+		if (srcFullRange)
+		{
+			const int *coefs = sws_getCoefficients(SWS_CS_DEFAULT);
+
+			sws_setColorspaceDetails(m_sws, coefs, 1, coefs, 1,
+			                         0, 1 << 16, 1 << 16);
+		}
+
+		m_srcWidth = frame->width;
+		m_srcHeight = frame->height;
+		m_srcFormat = frame->format;
+		m_target = target;
+	}
+
+	// A new image per frame, for the same reason decode() makes one: it goes
+	// to another thread without being copied.
+	QImage img(target, QImage::Format_RGB32);
+
+	if (img.isNull())
+		return img;
+
+	uint8_t *dst_data[4] = { img.bits(), nullptr, nullptr, nullptr };
+	int dst_linesize[4] = { (int)img.bytesPerLine(), 0, 0, 0 };
+
+	sws_scale(m_sws, frame->data, frame->linesize, 0, frame->height, dst_data, dst_linesize);
+
+	return img;
+}
+
 void VideoDevice::runPassthroughLoop(AVFormatContext *ifmt_ctx, AVStream *in_st, const QString &codec)
 {
 	// The camera decides the picture size here, since nothing rescales it on
@@ -1996,6 +2084,15 @@ void VideoDevice::runPassthroughLoop(AVFormatContext *ifmt_ctx, AVStream *in_st,
 	AVPacket *pkt = av_packet_alloc();
 	bool loggedReadError = false;
 
+	// Only for the preview, see setDisplaySize(): the camera's packets go out
+	// as they are, so there is no picture until one is decoded. Opened the
+	// first time there is a preview to show, and given up on for the rest of
+	// the capture if it will not open - the call goes on without a preview.
+	AVCodecContext *preview_dec = nullptr;
+	AVFrame *preview_frame = nullptr;
+	bool previewFailed = false;
+	CapturePreview preview;
+
 	while (!captureStopRequested())
 	{
 		int ret = av_read_frame(ifmt_ctx, pkt);
@@ -2012,9 +2109,45 @@ void VideoDevice::runPassthroughLoop(AVFormatContext *ifmt_ctx, AVStream *in_st,
 		}
 
 		emitFragments(pkt->data, pkt->size);
+
+		const QSize previewArea = displaySize();
+
+		if (!previewArea.isEmpty() && !previewFailed && !preview_dec)
+		{
+			const AVCodec *dec = avcodec_find_decoder(in_st->codecpar->codec_id);
+
+			preview_dec = dec ? avcodec_alloc_context3(dec) : nullptr;
+			preview_frame = av_frame_alloc();
+
+			if (!preview_dec || !preview_frame ||
+			    avcodec_parameters_to_context(preview_dec, in_st->codecpar) < 0 ||
+			    avcodec_open2(preview_dec, dec, nullptr) < 0)
+			{
+				qWarning() << QString("Could not open a %1 decoder for the call preview").arg(codec);
+				avcodec_free_context(&preview_dec);
+				av_frame_free(&preview_frame);
+				previewFailed = true;
+			}
+		}
+
+		if (!previewArea.isEmpty() && preview_dec && avcodec_send_packet(preview_dec, pkt) >= 0)
+		{
+			while (avcodec_receive_frame(preview_dec, preview_frame) == 0)
+			{
+				const QImage img = preview.convert(preview_frame, previewArea);
+
+				if (!img.isNull())
+					emit frameReady(img);
+
+				av_frame_unref(preview_frame);
+			}
+		}
+
 		av_packet_unref(pkt);
 	}
 
+	av_frame_free(&preview_frame);
+	avcodec_free_context(&preview_dec);
 	av_packet_free(&pkt);
 }
 
@@ -3302,6 +3435,7 @@ void VideoDevice::runTranscodeLoop(AVFormatContext *ifmt_ctx, AVStream *in_st)
 	// The camera's frame turned upright, see orientFrame().
 	AVFrame *rot_frame = nullptr;
 	AVPacket *out_pkt = av_packet_alloc();
+	CapturePreview preview;
 	bool loggedReadError = false;
 	bool loggedScaleError = false;
 	bool loggedEncodeError = false;
@@ -3494,6 +3628,19 @@ void VideoDevice::runTranscodeLoop(AVFormatContext *ifmt_ctx, AVStream *in_st)
 			// still write straight into the encoder's frame - turning after it
 			// would need a frame of its own to scale into, and one more copy.
 			const AVFrame *source = orientFrame(cam_frame, encoderRotation, &rot_frame, &loggedRotateError);
+
+			// The preview is made from the camera's picture rather than the
+			// encoder's, which a preset may have scaled down - see
+			// setDisplaySize().
+			const QSize previewArea = displaySize();
+
+			if (!previewArea.isEmpty())
+			{
+				const QImage img = preview.convert(source, previewArea);
+
+				if (!img.isNull())
+					emit frameReady(img);
+			}
 
 			// Built lazily: the camera's actual frame format and size are
 			// only known once a frame has been decoded, and may differ from

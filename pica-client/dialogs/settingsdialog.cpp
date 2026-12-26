@@ -800,6 +800,9 @@ SettingsDialog::SettingsDialog(QWidget *parent) :
 	cbStartCameraOff->setToolTip(tr("For calls you make and calls you answer alike. The camera "
 	                                "is not opened until the camera button in the call window "
 	                                "turns it on."));
+	cbShowSelfPreview = new QCheckBox(tr("Show my own video during calls"), this);
+	cbShowSelfPreview->setToolTip(tr("A small picture of what your camera is sending, in the "
+	                                 "bottom right corner of the other side's video."));
 
 	// A widget of its own so that a preset can disable the lot at once.
 	callCustomBox = new QWidget(this);
@@ -816,6 +819,7 @@ SettingsDialog::SettingsDialog(QWidget *parent) :
 	callLayout->addWidget(gbIncomingVideo);
 	callLayout->addWidget(cbStartMicrophoneMuted);
 	callLayout->addWidget(cbStartCameraOff);
+	callLayout->addWidget(cbShowSelfPreview);
 	callLayout->addStretch(1);
 
 	calltab->setLayout(callLayout);
@@ -2750,6 +2754,7 @@ void SettingsDialog::loadSettings()
 	cbIncomingVideoLandscape->setChecked(cs.incomingVideoLandscape);
 	cbStartMicrophoneMuted->setChecked(cs.startMicrophoneMuted);
 	cbStartCameraOff->setChecked(cs.startCameraOff);
+	cbShowSelfPreview->setChecked(cs.showSelfPreview);
 
 	// A size stored by hand that is not in the list shows as no limit rather
 	// than as whatever happens to be first.
@@ -2896,6 +2901,7 @@ void SettingsDialog::storeSettings()
 	st.storeValue("call.incoming_video_landscape", cbIncomingVideoLandscape->isChecked() ? "1" : "0");
 	st.storeValue("call.start_microphone_muted", cbStartMicrophoneMuted->isChecked() ? "1" : "0");
 	st.storeValue("call.start_camera_off", cbStartCameraOff->isChecked() ? "1" : "0");
+	st.storeValue("call.show_self_preview", cbShowSelfPreview->isChecked() ? "1" : "0");
 #ifdef HAVE_VAAPI
 	st.storeValue("video.vaapi_encoding", cbVaapiEncoding->isChecked() ? "1" : "0");
 	st.storeValue("video.vaapi_decoding", cbVaapiDecoding->isChecked() ? "1" : "0");

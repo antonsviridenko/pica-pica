@@ -41,8 +41,9 @@ class CallWindow : public PeerWindow
 public:
 	// mic_muted and camera_on are what the microphone and camera buttons
 	// start out showing - the call settings' choice, which the caller then
-	// applies to the devices itself.
-	CallWindow(QByteArray peer_id, bool incoming, bool mic_muted, bool camera_on);
+	// applies to the devices itself. show_preview is the settings' choice of
+	// whether to show our own video, see lbPreview.
+	CallWindow(QByteArray peer_id, bool incoming, bool mic_muted, bool camera_on, bool show_preview);
 signals:
 	void start_call_pressed();
 	void accept_call_pressed();
@@ -58,6 +59,11 @@ signals:
 	// resizing them after the fact - see VideoScaler for why that is worth
 	// routing across threads for.
 	void video_area_changed(QSize area);
+
+	// The same for the preview of our own video, for the camera to produce
+	// frames for it at. An empty size while there is no preview to show, for
+	// the camera to produce none.
+	void preview_area_changed(QSize area);
 #ifdef HAVE_VAAPI
 	// Drawing frames straight out of GPU memory did not work on this system.
 	// The call controller answers by having them decoded into system memory
@@ -102,6 +108,20 @@ private:
 	// depends on the session - see VaapiRenderWidget::create().
 	VaapiRenderWidget *videoGpu;
 #endif
+	// What the camera is sending, small, over the bottom right corner of the
+	// peer's video. Not in the layout: placed by placePreview(), and shown
+	// only while there is a call, a camera that is on, the peer's video to put
+	// it over and a frame to show - and the settings ask for it at all.
+	QLabel *lbPreview;
+	bool previewEnabled;
+	QImage lastLocalFrame;
+	VideoScaler previewScaler;
+	// What preview_area_changed() last said, so that it is only said again
+	// when it changes.
+	QSize reportedPreviewArea;
+	// Between call_started() and call_ended().
+	bool callActive;
+
 	QTimer *callTimer;
 	int callElapsedSeconds;
 
@@ -128,6 +148,20 @@ private:
 	// turn up there is no room for it; without this it would appear in
 	// whatever few pixels the layout could spare.
 	void openVideoArea(QSize frame);
+
+	// The video widget the peer's frames are drawn in, or null while neither
+	// is showing.
+	QWidget *remoteVideoWidget() const;
+
+	// The area the preview is fitted into - a quarter of the window's width
+	// and a quarter of its height - or an empty size while there is to be no
+	// preview. Told to the camera by reportPreviewArea().
+	QSize previewArea() const;
+	void reportPreviewArea();
+
+	// Puts lbPreview where it goes, at the size of the picture in it, or hides
+	// it if there is nothing to show.
+	void placePreview();
 
 	// Watches lbVideo for its own resizes, which is where the video area's
 	// size is really decided. Doing this from the window's resizeEvent()
@@ -174,6 +208,8 @@ public slots:
 #ifdef HAVE_VAAPI
 	void showRemoteHwFrame(AVFramePtr frame);
 #endif
+	// One frame of what the camera is sending, for the preview.
+	void showLocalFrame(QImage frame);
 private slots:
 	void call();
 	void accept();

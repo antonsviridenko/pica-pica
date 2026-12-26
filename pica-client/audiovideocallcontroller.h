@@ -202,6 +202,9 @@ private slots:
 	// Passes the window's video area on to the decoder, which produces frames
 	// at that size rather than leaving the window to resize each one.
 	void video_area_changed(QSize area);
+	// The same for the preview of our own video, which the camera produces
+	// frames for.
+	void preview_area_changed(QSize area);
 #ifdef HAVE_VAAPI
 	void video_rendering_failed();
 #endif

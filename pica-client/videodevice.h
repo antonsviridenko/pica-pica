@@ -325,6 +325,13 @@ public:
 	// call from any thread. Called directly rather than queued for the same
 	// reason enqueueFrame() is - the decode loop it affects is already
 	// running.
+	//
+	// For Capture() it is the area of the call window's own picture, the
+	// preview of what is being sent: with a size set, every camera frame is
+	// also emitted by frameReady(), fitted to it, the way it goes out - turned
+	// upright, at the camera's resolution rather than the encoder's. With an
+	// empty size nothing is emitted, and a camera stream that is forwarded
+	// untouched is not decoded at all.
 	void setDisplaySize(QSize size);
 
 	// Capture direction: while paused the camera is closed - its light goes
@@ -387,6 +394,8 @@ signals:
 	// Format_RGB32 image - the format a widget draws without converting it
 	// first. Preview() emits its camera frames through here as well, at the
 	// camera's resolution, which the rest of this description is not about.
+	// So does Capture(), for the call window's preview of what is being sent,
+	// see setDisplaySize().
 	//
 	// Already scaled to fit the area last given to setDisplaySize(), keeping
 	// its aspect ratio, so the receiver can draw it as it stands. At the

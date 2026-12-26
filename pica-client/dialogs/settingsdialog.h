@@ -216,9 +216,10 @@ private:
 	QRadioButton *rbIncomingVideoCustom;
 	QComboBox *incomingVideoLimit;
 
-	// see CallSettings::startMicrophoneMuted and startCameraOff
+	// see CallSettings::startMicrophoneMuted, startCameraOff and showSelfPreview
 	QCheckBox *cbStartMicrophoneMuted;
 	QCheckBox *cbStartCameraOff;
+	QCheckBox *cbShowSelfPreview;
 
 	// The audio bitrate the user chose, which is not always what
 	// callAudioBitrate shows: selecting a fixed rate codec puts that codec's

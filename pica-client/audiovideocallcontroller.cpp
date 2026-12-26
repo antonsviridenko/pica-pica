@@ -370,6 +370,9 @@ void AudioVideoCallController::stopVideoPipeline()
 	cam->Close();
 	remotevideo->Close();
 
+	// The next call's window asks for a preview of its own, if it wants one
+	cam->setDisplaySize(QSize());
+
 	m_videoAssembler.reset();
 }
 
@@ -514,7 +517,8 @@ void AudioVideoCallController::start_call(QByteArray peer_id)
 	const CallSettings cs = CallSettings::load();
 	m_microphoneMuted = cs.startMicrophoneMuted;
 	m_cameraEnabled = !cs.startCameraOff;
-	callwindow = new CallWindow(peer_id, false, m_microphoneMuted, m_cameraEnabled);
+	callwindow = new CallWindow(peer_id, false, m_microphoneMuted, m_cameraEnabled,
+	                            cs.showSelfPreview);
 	connect(callwindow, SIGNAL(start_call_pressed()), this, SLOT(initiate_call()));
 	connect(callwindow, SIGNAL(hang_call_pressed()), this, SLOT(end_call()));
 	connect(callwindow, SIGNAL(microphone_mute_pressed(bool)), this, SLOT(microphone_muted(bool)));
@@ -524,6 +528,8 @@ void AudioVideoCallController::start_call(QByteArray peer_id)
 	   connection; it dies with the window, which is deleted on close */
 	connect(remotevideo, SIGNAL(frameReady(QImage)), callwindow, SLOT(showRemoteFrame(QImage)));
 	connect(callwindow, SIGNAL(video_area_changed(QSize)), this, SLOT(video_area_changed(QSize)));
+	connect(cam, SIGNAL(frameReady(QImage)), callwindow, SLOT(showLocalFrame(QImage)));
+	connect(callwindow, SIGNAL(preview_area_changed(QSize)), this, SLOT(preview_area_changed(QSize)));
 #ifdef HAVE_VAAPI
 	connect(remotevideo, SIGNAL(hwFrameReady(AVFramePtr)), callwindow, SLOT(showRemoteHwFrame(AVFramePtr)));
 	connect(callwindow, SIGNAL(video_rendering_failed()), this, SLOT(video_rendering_failed()));
@@ -554,7 +560,8 @@ void AudioVideoCallController::call_from(QByteArray peer_id, QSize recommended_r
 	const CallSettings cs = CallSettings::load();
 	m_microphoneMuted = cs.startMicrophoneMuted;
 	m_cameraEnabled = !cs.startCameraOff;
-	callwindow = new CallWindow(peer_id, true, m_microphoneMuted, m_cameraEnabled);
+	callwindow = new CallWindow(peer_id, true, m_microphoneMuted, m_cameraEnabled,
+	                            cs.showSelfPreview);
 	connect(callwindow, SIGNAL(accept_call_pressed()), this, SLOT(accept_call()));
 	connect(callwindow, SIGNAL(hang_call_pressed()), this, SLOT(end_call()));
 	connect(callwindow, SIGNAL(microphone_mute_pressed(bool)), this, SLOT(microphone_muted(bool)));
@@ -563,6 +570,8 @@ void AudioVideoCallController::call_from(QByteArray peer_id, QSize recommended_r
 	/* see the same connections in start_call() */
 	connect(remotevideo, SIGNAL(frameReady(QImage)), callwindow, SLOT(showRemoteFrame(QImage)));
 	connect(callwindow, SIGNAL(video_area_changed(QSize)), this, SLOT(video_area_changed(QSize)));
+	connect(cam, SIGNAL(frameReady(QImage)), callwindow, SLOT(showLocalFrame(QImage)));
+	connect(callwindow, SIGNAL(preview_area_changed(QSize)), this, SLOT(preview_area_changed(QSize)));
 #ifdef HAVE_VAAPI
 	connect(remotevideo, SIGNAL(hwFrameReady(AVFramePtr)), callwindow, SLOT(showRemoteHwFrame(AVFramePtr)));
 	connect(callwindow, SIGNAL(video_rendering_failed()), this, SLOT(video_rendering_failed()));
@@ -935,6 +944,13 @@ void AudioVideoCallController::video_area_changed(QSize area)
 	// Direct call rather than invokeMethod() - same reason as in
 	// incoming_video_packet(): remotevideo's thread is blocked inside Play().
 	remotevideo->setDisplaySize(area);
+}
+
+void AudioVideoCallController::preview_area_changed(QSize area)
+{
+	// Direct call, for the same reason as above: cam's thread is blocked
+	// inside Capture().
+	cam->setDisplaySize(area);
 }
 
 #ifdef HAVE_VAAPI

@@ -49,6 +49,9 @@ static const qreal kControlsOpacity = 0.6;
 // against the edge of the screen - nor, on a phone, under its rounded corners.
 static const int kControlsMargin = 16;
 
+// Room between the preview of our own video and the edges of the peer's.
+static const int kPreviewMargin = 8;
+
 // Style sheet for the call control buttons, with the colours filled in. Many
 // native styles ignore a background-color unless the border is set by the
 // style sheet too, so the whole frame is given here. The disabled state matters
@@ -114,10 +117,10 @@ static QIcon fullScreenIcon(bool leave)
 	return QIcon(pixmap);
 }
 
-CallWindow::CallWindow(QByteArray peer_id, bool incoming, bool mic_muted, bool camera_on)
+CallWindow::CallWindow(QByteArray peer_id, bool incoming, bool mic_muted, bool camera_on, bool show_preview)
 	: PeerWindow(peer_id, incoming ? tr("Call from %1") : tr("Call to %1")),
 	  is_incoming(incoming), micMuted(mic_muted), cameraOn(camera_on), fullScreenLayout(false),
-	  videoAreaOpened(false)
+	  previewEnabled(show_preview), callActive(false), videoAreaOpened(false)
 {
 	QVBoxLayout *lv = new QVBoxLayout(this);
 	infoPanel = new QWidget(this);
@@ -191,6 +194,10 @@ CallWindow::CallWindow(QByteArray peer_id, bool incoming, bool mic_muted, bool c
 	videoGpu->widget()->hide();
 	connect(videoGpu->widget(), SIGNAL(renderingFailed(QString)), this, SLOT(gpu_rendering_failed(QString)));
 #endif
+	// After the video widgets, so that it comes above them in the stacking
+	// order
+	lbPreview = new QLabel(this);
+	lbPreview->hide();
 	callTimer = new QTimer(this);
 	callElapsedSeconds = 0;
 
@@ -247,6 +254,8 @@ CallWindow::CallWindow(QByteArray peer_id, bool incoming, bool mic_muted, bool c
 	videoGpu->widget()->setMouseTracking(true);
 	videoGpu->widget()->installEventFilter(this);
 #endif
+	lbPreview->setMouseTracking(true);
+	lbPreview->installEventFilter(this);
 	controlBar->installEventFilter(this);
 	for (QPushButton *pb : controlBar->findChildren<QPushButton *>())
 		pb->installEventFilter(this);
@@ -279,6 +288,9 @@ void CallWindow::call_started()
 	lbTimer->setText("00:00");
 	lbTimer->show();
 	callTimer->start(1000);
+
+	callActive = true;
+	placePreview();
 }
 
 void CallWindow::call_ended()
@@ -289,6 +301,11 @@ void CallWindow::call_ended()
 	pbCamera->setDisabled(true);
 	pbFullScreen->setDisabled(true);
 	lbTransport->hide();
+
+	// The camera is closed with the call
+	callActive = false;
+	lastLocalFrame = QImage();
+	placePreview();
 
 	// What is left to look at is the last frame and the status saying the
 	// call is over, which full screen would hide.
@@ -341,6 +358,12 @@ void CallWindow::toggle_camera()
 	cameraOn = !cameraOn;
 	updateCameraButton();
 	emit camera_pressed(cameraOn);
+
+	// Turned off, the last picture it took is not what is being sent any more
+	if (!cameraOn)
+		lastLocalFrame = QImage();
+
+	placePreview();
 }
 
 void CallWindow::toggle_fullscreen()
@@ -446,6 +469,9 @@ void CallWindow::showControls()
 	// they were created after it, and the GPU one may have just been shown
 	controlBar->raise();
 	controlsHideTimer->start();
+
+	// Up out of the buttons' way
+	placePreview();
 }
 
 void CallWindow::hide_controls()
@@ -464,6 +490,7 @@ void CallWindow::hide_controls()
 	}
 
 	controlBar->hide();
+	placePreview();
 }
 
 bool CallWindow::nearControls(QPoint pos) const
@@ -487,6 +514,7 @@ void CallWindow::resizeEvent(QResizeEvent *event)
 {
 	PeerWindow::resizeEvent(event);
 	placeControls();
+	placePreview();
 }
 
 void CallWindow::keyPressEvent(QKeyEvent *event)
@@ -522,6 +550,8 @@ void CallWindow::showRemoteFrame(QImage frame)
 		openVideoArea(frame.size());
 		lbVideo->show();
 		reportVideoArea();
+		// Something to put the preview over at last
+		placePreview();
 	}
 
 	updateRemoteFrame();
@@ -593,6 +623,89 @@ void CallWindow::openVideoArea(QSize frame)
 	       height() + qMax(0, wanted.height() - lbVideo->height()));
 }
 
+QWidget *CallWindow::remoteVideoWidget() const
+{
+	if (!lbVideo->isHidden())
+		return lbVideo;
+#ifdef HAVE_VAAPI
+	if (!videoGpu->widget()->isHidden())
+		return videoGpu->widget();
+#endif
+	return nullptr;
+}
+
+QSize CallWindow::previewArea() const
+{
+	// With no video from the peer there is nothing to draw it over, and an
+	// audio call keeps its compact window
+	if (!previewEnabled || !callActive || !cameraOn || !remoteVideoWidget())
+		return QSize();
+
+	return QSize(width() / 4, height() / 4);
+}
+
+void CallWindow::reportPreviewArea()
+{
+	const QSize area = previewArea();
+
+	if (area == reportedPreviewArea)
+		return;
+
+	reportedPreviewArea = area;
+	emit preview_area_changed(area);
+}
+
+void CallWindow::placePreview()
+{
+	reportPreviewArea();
+
+	QWidget *video = remoteVideoWidget();
+	const QSize area = previewArea();
+
+	if (area.isEmpty() || !video || lastLocalFrame.isNull())
+	{
+		lbPreview->hide();
+		return;
+	}
+
+	// Normally a no-op, as for the peer's video: the camera was told the size
+	// of this area. Not across a resize, nor for the frames that were on
+	// their way when the camera turned round.
+	QImage scaled = previewScaler.scale(lastLocalFrame, area);
+
+	if (scaled.isNull())
+		return;
+
+	QRect corner = video->geometry();
+
+	// In full screen the buttons come up over the bottom of the video, and the
+	// preview moves up out of their way while they are there
+	if (fullScreenLayout && !controlBar->isHidden())
+		corner.setBottom(qMin(corner.bottom(), controlBar->geometry().top() - 1));
+
+	lbPreview->setPixmap(QPixmap::fromImage(scaled));
+	lbPreview->setGeometry(corner.right() + 1 - kPreviewMargin - scaled.width(),
+	                       corner.bottom() + 1 - kPreviewMargin - scaled.height(),
+	                       scaled.width(), scaled.height());
+
+	if (lbPreview->isHidden())
+	{
+		lbPreview->show();
+		lbPreview->raise();
+	}
+}
+
+void CallWindow::showLocalFrame(QImage frame)
+{
+	// Frames that were on their way when the camera was turned off, the call
+	// ended or the peer's video went away
+	if (frame.isNull() || previewArea().isEmpty())
+		return;
+
+	lastLocalFrame = frame;
+	placePreview();
+}
+
 #ifdef HAVE_VAAPI
 void CallWindow::showRemoteHwFrame(AVFramePtr frame)
 {
@@ -614,10 +727,13 @@ void CallWindow::showRemoteHwFrame(AVFramePtr frame)
 		openVideoArea(QSize(frame->width, frame->height));
 		lbVideo->hide();
 		videoGpu->widget()->show();
-		// In full screen already, the buttons have a new widget to go over
+		// In full screen already, the buttons have a new widget to go over,
+		// and so has the preview
 		styleControlsOverlay();
 		if (fullScreenLayout && !controlBar->isHidden())
 			controlBar->raise();
+		placePreview();
+		lbPreview->raise();
 
 		// The widget scales the surface itself, on the GPU, so the decoder
 		// has no reason to produce frames at any particular size - and it
@@ -640,6 +756,8 @@ void CallWindow::gpu_rendering_failed(QString message)
 	styleControlsOverlay();
 	if (fullScreenLayout && !controlBar->isHidden())
 		controlBar->raise();
+	placePreview();
+	lbPreview->raise();
 
 	// Frames are about to start arriving in system memory, so the decoder
 	// needs the size to produce them at. Sent explicitly rather than left to
@@ -697,6 +815,12 @@ bool CallWindow::eventFilter(QObject *watched, QEvent *event)
 		reportVideoArea();
 		updateRemoteFrame();
 	}
+
+	// The preview follows the video around: the layout moves and resizes it
+	// without the window changing size, see above
+	if ((event->type() == QEvent::Resize || event->type() == QEvent::Move) &&
+	    watched->isWidgetType() && static_cast<QWidget *>(watched) == remoteVideoWidget())
+		placePreview();
 
 	if (fullScreenLayout && watched->isWidgetType())
 	{

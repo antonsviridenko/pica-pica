@@ -183,6 +183,10 @@ struct CallSettings
 	bool startMicrophoneMuted;
 	bool startCameraOff;
 
+	// Whether the call window shows what the camera is sending, small, in a
+	// corner of the peer's video. Not tied to a preset either.
+	bool showSelfPreview;
+
 	// Reads the stored settings, filling in the defaults above for anything
 	// that was never set. Must be called from a thread that may touch the
 	// settings database - not from a capture or playback loop, see
