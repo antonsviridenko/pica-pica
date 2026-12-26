@@ -70,6 +70,7 @@ MainWindow::MainWindow(QWidget *parent) :
 	connect(status, SIGNAL(currentIndexChanged(int)), this, SLOT(status_changed(int)));
 	connect(bt_showhide_notifications, SIGNAL(clicked()), this, SLOT(showhide_click()));
 	connect(skynet, SIGNAL(ContactsUpdated()), contact_list, SLOT(Reload()));
+	connect(contact_list, SIGNAL(contacts_update()), skynet, SIGNAL(ContactsUpdated()));
 }
 
 MainWindow::~MainWindow()

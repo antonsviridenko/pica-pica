@@ -38,20 +38,6 @@ ChatWindow::ChatWindow(QByteArray peer_id, QString status) :
 
 	set_peer_name();
 	{
-		Contacts ct(config_dbname, Accounts::GetCurrentAccount().id);
-
-		QList<Contacts::ContactRecord>  L = ct.GetContacts(Contacts::temporary);
-		addcontactquestion = false;
-		for (int i = 0; i < L.size(); i++)
-		{
-			if (L[i].id == peer_id_)
-			{
-				addcontactquestion = true;
-				break;
-			}
-		}
-	}
-	{
 		Accounts ac(config_dbname);
 		my_name_ = ac.GetName(Accounts::GetCurrentAccount().id);
 
@@ -64,6 +50,7 @@ ChatWindow::ChatWindow(QByteArray peer_id, QString status) :
 	lbConnStatus = new QLabel(status);
 	chatw = new QTextEdit(this);
 	sendtextw = new TextSend(this);
+	addctbar = new AddContactBar(peer_id_, this);
 
 	connect(sendtextw, SIGNAL(send_pressed()), this, SLOT(send_message()));
 
@@ -83,32 +70,8 @@ ChatWindow::ChatWindow(QByteArray peer_id, QString status) :
 
 	layout->addWidget(lbConnStatus, 0);
 	layout->addWidget(chatw, 3);
+	layout->addWidget(addctbar, 0);
 	layout->addWidget(sendtextw, 1, Qt::AlignBottom);
-
-	if (addcontactquestion)
-	{
-		QHBoxLayout *hl = new QHBoxLayout();
-
-		lbAddCtQuestion = new QLabel(tr("Do you want to add \"%1\" to your contact list?").arg(peer_name_));
-		// peer_name_ comes from the peer's certificate; keep it literal so it
-		// cannot be interpreted as rich text.
-		lbAddCtQuestion->setTextFormat(Qt::PlainText);
-		btAddCtYes = new QPushButton(tr("Yes"));
-		btAddCtNo = new QPushButton(tr("No"));
-		btAddCtBlacklist = new QPushButton(tr("Add to blacklist"));
-
-		layout->insertWidget(2, lbAddCtQuestion, Qt::AlignLeft);
-
-		hl->addWidget(btAddCtYes);
-		hl->addWidget(btAddCtNo);
-		hl->addWidget(btAddCtBlacklist);
-
-		layout->insertLayout(3, hl);
-
-		connect(btAddCtYes, SIGNAL(clicked()), this, SLOT(addct_yes()));
-		connect(btAddCtNo, SIGNAL(clicked()), this, SLOT(addct_no()));
-		connect(btAddCtBlacklist, SIGNAL(clicked()), this, SLOT(addct_blacklist()));
-	}
 
 	setLayout(layout);
 
@@ -399,41 +362,6 @@ void ChatWindow::show_historySearch()
 
 	if (ok)
 		print_history(hist.GetMessages(peer_id_, keyword));
-}
-
-void ChatWindow::addct_yes()
-{
-	Contacts ct(config_dbname, Accounts::GetCurrentAccount().id);
-
-	ct.Add(peer_id_, Contacts::regular);
-	addct_removequestion();
-
-	emit contacts_update();
-}
-
-void ChatWindow::addct_no()
-{
-	addct_removequestion();
-}
-
-void ChatWindow::addct_blacklist()
-{
-	Contacts ct(config_dbname, Accounts::GetCurrentAccount().id);
-
-	ct.Add(peer_id_, Contacts::blacklisted);
-	addct_removequestion();
-}
-
-void ChatWindow::addct_removequestion()
-{
-	if (addcontactquestion)
-	{
-		delete btAddCtYes;
-		delete btAddCtNo;
-		delete btAddCtBlacklist;
-		delete lbAddCtQuestion;
-		addcontactquestion = false;
-	}
 }
 
 void ChatWindow::set_peer_name()

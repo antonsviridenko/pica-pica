@@ -211,3 +211,23 @@ void Contacts::SetContactType(QByteArray id, ContactType type)
 	lasterr = query.lastError();
 }
 
+bool Contacts::GetContactType(QByteArray id, ContactType &type)
+{
+	QSqlQuery query(dbconn);
+
+	query.setForwardOnly(true);
+	query.prepare("select type from contacts where id=:id and account_id=:account_id");
+	query.bindValue(":id", id);
+	query.bindValue(":account_id", account_id_);
+	query.exec();
+
+	lasterr = query.lastError();
+
+	if (lasterr.isValid() || !query.next())
+		return false;
+
+	type = (ContactType)query.value(0).toInt();
+
+	return true;
+}
+

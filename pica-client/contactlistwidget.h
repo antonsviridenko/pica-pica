@@ -65,6 +65,7 @@ private:
 	//ChatWindow *cw_debug_remove;
 
 signals:
+	void contacts_update();
 
 public slots:
 	void Reload();

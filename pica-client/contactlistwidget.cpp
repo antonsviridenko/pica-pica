@@ -276,6 +276,8 @@ void ContactListWidget::add_contact_id(const QByteArray &user_id)
 	addItem(QString("(%1) ").arg(user_id.toBase64().constData()));
 	contact_records.append(r);
 	wgitem_to_recs[this->item(this->count() - 1)] = r;
+
+	emit contacts_update();
 }
 
 Contacts::ContactRecord ContactListWidget::currentRecord() const
@@ -333,6 +335,8 @@ void ContactListWidget::del_contact()
 		}
 
 		wgitem_to_recs.remove(rm_ptr);
+
+		emit contacts_update();
 	}
 
 }
@@ -404,7 +408,7 @@ void ContactListWidget::copy_id()
 
 void ContactListWidget::Reload()
 {
-	setContactsStorage(storage);
+	setContactsStorage(storage, showblacklistAct->isChecked());
 }
 
 void ContactListWidget::show_blacklist(bool checked)
@@ -431,6 +435,8 @@ void ContactListWidget::move_to_blacklist()
 
 	storage->SetContactType(rec.id, Contacts::blacklisted);
 	setContactsStorage(storage, showblacklistAct->isChecked());
+
+	emit contacts_update();
 }
 
 void ContactListWidget::remove_from_blacklist()
@@ -442,6 +448,8 @@ void ContactListWidget::remove_from_blacklist()
 
 	storage->SetContactType(rec.id, Contacts::regular);
 	setContactsStorage(storage, showblacklistAct->isChecked());
+
+	emit contacts_update();
 }
 
 void ContactListWidget::send_file()

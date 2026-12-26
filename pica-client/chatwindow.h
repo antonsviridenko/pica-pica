@@ -23,9 +23,9 @@
 #include <QMenuBar>
 #include <QAction>
 #include <QMenu>
-#include <QPushButton>
 #include <QLabel>
 #include "history.h"
+#include "addcontactbar.h"
 
 class TextSend : public QTextEdit
 {
@@ -56,7 +56,6 @@ public:
 signals:
 	void msg_input(QString msg, ChatWindow *sender_window);
 	void chatwindow_close(ChatWindow *sender_window);
-	void contacts_update();
 
 public slots:
 	void msg_from_peer(QString msg);
@@ -79,11 +78,7 @@ private:
 	QAction *histSearch;
 	QString peer_name_;
 	QString my_name_;
-	bool addcontactquestion;
-	QPushButton *btAddCtYes;
-	QPushButton *btAddCtNo;
-	QPushButton *btAddCtBlacklist;
-	QLabel *lbAddCtQuestion;
+	AddContactBar *addctbar;
 	QLabel *lbConnStatus;
 
 	bool isEmptyMessage(const QString &msg) const;
@@ -100,11 +95,6 @@ private slots:
 	void show_history1w();
 	void show_historyAll();
 	void show_historySearch();
-
-	void addct_yes();
-	void addct_no();
-	void addct_blacklist();
-	void addct_removequestion();
 };
 
 #endif // CHATWINDOW_H

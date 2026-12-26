@@ -53,6 +53,8 @@ public:
 	void SetContactCert(QByteArray id, QString &cert_pem);
 	void SetContactName(QByteArray id, QString name);
 	void SetContactType(QByteArray id, ContactType type);
+	// False if there is no such contact, or the lookup failed
+	bool GetContactType(QByteArray id, ContactType &type);
 	QString GetLastError();
 	bool isOK();
 
