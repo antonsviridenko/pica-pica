@@ -1,0 +1,22 @@
+[Unit]
+Description=Pica Pica node
+Documentation=man:pica-node(8) man:pica-node.conf(5)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=pica-node
+Group=pica-node
+EnvironmentFile=-/etc/default/pica-node
+# The node logs to stdout and stderr. They are appended to files of their own,
+# as the init script does, rather than going to the journal; the shell opens
+# them after systemd has switched to pica-node, so a missing log file is
+# created with that owner, and exec leaves pica-node itself as the main
+# process. $$ hands DAEMON_ARGS to the shell for word splitting.
+ExecStart=/bin/sh -c 'exec /usr/bin/pica-node $$DAEMON_ARGS >>/var/log/pica-node/pica-node.log 2>>/var/log/pica-node/pica-node.err'
+Restart=on-failure
+RestartSec=5
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

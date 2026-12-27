@@ -1,0 +1,10 @@
+/var/log/pica-node/pica-node.log /var/log/pica-node/pica-node.err {
+	su pica-node pica-node
+	weekly
+	rotate 4
+	compress
+	delaycompress
+	missingok
+	notifempty
+	copytruncate
+}
