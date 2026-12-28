@@ -1,0 +1,12 @@
+diff --git a/Makefile b/Makefile
+index 1c0f03ac..f2c5fe11 100644
+--- a/Makefile
++++ b/Makefile
+@@ -76,7 +76,6 @@ REQUIREMENTS := \
+     perl \
+     $(PYTHON) \
+     $(PYTHON3) \
+-    ruby \
+     $(SED) \
+     $(SORT) \
+     unzip \

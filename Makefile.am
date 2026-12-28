@@ -43,6 +43,8 @@ EXTRA_DIST = 	iniparser/LICENSE \
 			windows/mxe_ffmpeg_strip_excess_deps.patch \
 			windows/mxe_qt6-qtbase_strip_excess_deps.patch \
 			windows/mxe_qtbase_strip_excess_deps.patch \
+			windows/mxe_remove_ruby_requirement.patch \
+			windows/mxe_use_all_cores.patch \
 			windows/pica-client.exe.manifest.in \
 			windows/pica-client.nsi \
 			windows/pica-client.rc \

@@ -34,7 +34,7 @@ MXE_PACKAGES='cc qtbase ffmpeg openssl miniupnpc libevent sqlite webrtc-audio-pr
 # built in addition to the above, for these targets only
 MXE_QT6_TARGETS='x86_64-w64-mingw32.shared'
 MXE_QT6_PACKAGES='qt6-qtbase'
-MXE_PATCHES='mxe_qtbase_strip_excess_deps.patch mxe_qt6-qtbase_strip_excess_deps.patch mxe_ffmpeg_strip_excess_deps.patch'
+MXE_PATCHES='mxe_remove_ruby_requirement.patch mxe_use_all_cores.patch mxe_qtbase_strip_excess_deps.patch mxe_qt6-qtbase_strip_excess_deps.patch mxe_ffmpeg_strip_excess_deps.patch'
 
 windows_dir=$(cd "$(dirname "$0")" && pwd)
 mxe_dir=$windows_dir/mxe

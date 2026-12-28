@@ -1,0 +1,21 @@
+diff --git a/Makefile b/Makefile
+index 1c0f03ac..20638d85 100644
+--- a/Makefile
++++ b/Makefile
+@@ -15,7 +15,6 @@ MXE_TARGET_LIST    := $(strip $(foreach TRIPLET,$(MXE_TRIPLETS),\
+ MXE_TARGETS        := i686-w64-mingw32.static
+ .DEFAULT_GOAL      := all-filtered
+ 
+-DEFAULT_MAX_JOBS   := 6
+ PRINTF_COL_1_WIDTH := 13
+ DUMMY_PROXY        := 192.0.2.0
+ SOURCEFORGE_MIRROR := downloads.sourceforge.net
+@@ -452,7 +451,7 @@ LIST_NMAX   = $(shell echo '$(strip $(1))' | tr ' ' '\n' | sort -n | tail -1)
+ LIST_NMIN   = $(shell echo '$(strip $(1))' | tr ' ' '\n' | sort -n | head -1)
+ 
+ NPROCS := $(shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 1)
+-JOBS   ?= $(call LIST_NMIN, $(DEFAULT_MAX_JOBS) $(NPROCS))
++JOBS   ?= $(NPROCS)
+ 
+ # Core packages.
+ override MXE_PLUGIN_DIRS := \
