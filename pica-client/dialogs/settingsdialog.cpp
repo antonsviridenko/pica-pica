@@ -1446,13 +1446,11 @@ void SettingsDialog::videoTestFragment(QByteArray data, bool is_last_fragment)
 		videoCapturedFrames++;
 	}
 
-	QByteArray frame = testAssembler.addFragment(seq, 0, data);
-
-	if (frame.isEmpty())
-		return;
+	const QList<QByteArray> frames = testAssembler.addFragment(seq, 0, data);
 
 	// Direct call, for the same reason as in the call controller.
-	testDecoder->enqueueFrame(frame);
+	for (const QByteArray &frame : frames)
+		testDecoder->enqueueFrame(frame);
 }
 
 void SettingsDialog::videoTestFrame(QImage frame)

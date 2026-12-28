@@ -928,15 +928,14 @@ void AudioVideoCallController::incoming_video_packet(QByteArray peer_id, quint16
 	if (m_state != CallActive || peer_id != m_peer_id)
 		return;
 
-	QByteArray frame = m_videoAssembler.addFragment(seq_num, timestamp, data);
-
-	// Still waiting for the rest of this frame's fragments.
-	if (frame.isEmpty())
-		return;
+	// Empty while still waiting for the rest of a frame's fragments; more than
+	// one frame when this fragment filled a gap left by reordering.
+	const QList<QByteArray> frames = m_videoAssembler.addFragment(seq_num, timestamp, data);
 
 	// Direct call, not invokeMethod()/QueuedConnection - same reason as in
 	// incoming_audio_packet().
-	remotevideo->enqueueFrame(frame);
+	for (const QByteArray &frame : frames)
+		remotevideo->enqueueFrame(frame);
 }
 
 void AudioVideoCallController::video_area_changed(QSize area)

@@ -969,7 +969,7 @@ QList<VideoCaptureFormat> VideoDevice::CaptureFormats(const QString &device)
 static const int kMaxAssembledFrameBytes = 4 * 1024 * 1024;
 
 VideoFrameAssembler::VideoFrameAssembler()
-	: m_timestamp(0), m_lastSeq(0)
+	: m_next(0), m_haveNext(false), m_timestamp(0), m_lastSeq(0)
 {
 	// Through reset() rather than an initialiser list of its own: a fresh
 	// assembler and one that has been reset are the same thing, and stating
@@ -980,6 +980,8 @@ VideoFrameAssembler::VideoFrameAssembler()
 
 void VideoFrameAssembler::reset()
 {
+	m_held.clear();
+	m_haveNext = false;
 	m_buffer.clear();
 	m_inProgress = false;
 	m_haveLastSeq = false;
@@ -1003,21 +1005,128 @@ void VideoFrameAssembler::reset()
 	m_lastWasFrameEnd = true;
 }
 
-QByteArray VideoFrameAssembler::addFragment(quint16 seq_num, quint32 timestamp, const QByteArray &data)
+QList<QByteArray> VideoFrameAssembler::addFragment(quint16 seq_num, quint32 timestamp, const QByteArray &data)
+{
+	QList<QByteArray> frames;
+	const quint16 counter = seq_num & SeqNumMask;
+
+	if (!m_haveNext)
+	{
+		m_next = counter;
+		m_haveNext = true;
+	}
+
+	// Distance forward from the fragment expected next. More than half the
+	// counter space means it is behind instead: a duplicate, or one that
+	// arrived after its gap had already been given up on.
+	const quint16 ahead = (counter - m_next) & SeqNumMask;
+
+	if (ahead > SeqNumMask / 2)
+	{
+		qDebug() << QString("Video packet seq %1 arrived too late, %2 behind - already counted as lost")
+		            .arg(counter).arg((m_next - counter) & SeqNumMask);
+		return frames;
+	}
+
+	if (ahead == 0)
+	{
+		const QByteArray frame = acceptInOrder(seq_num, timestamp, data);
+		if (!frame.isEmpty())
+			frames.append(frame);
+		m_next = (counter + 1) & SeqNumMask;
+	}
+	else
+	{
+		if (m_held.contains(counter))
+			return frames;
+
+		if (m_held.isEmpty())
+			m_gapTimer.start();
+
+		m_held.insert(counter, HeldFragment{ seq_num, timestamp, data });
+	}
+
+	drainHeld(frames);
+	return frames;
+}
+
+bool VideoFrameAssembler::gapExpired() const
+{
+	if (m_held.isEmpty())
+		return false;
+
+	if (m_gapTimer.elapsed() >= kReorderWaitMs)
+		return true;
+
+	for (auto it = m_held.constBegin(); it != m_held.constEnd(); ++it)
+		if (((it.key() - m_next) & SeqNumMask) >= kReorderWindow)
+			return true;
+
+	return false;
+}
+
+void VideoFrameAssembler::drainHeld(QList<QByteArray> &frames)
+{
+	while (!m_held.isEmpty())
+	{
+		if (!m_held.contains(m_next))
+		{
+			if (!gapExpired())
+				return;
+
+			// Give up on the gap: carry on from the nearest fragment held
+			// past it. acceptInOrder() sees the jump and logs the loss.
+			quint16 nearest = 0;
+			quint16 nearestAhead = SeqNumMask;
+
+			for (auto it = m_held.constBegin(); it != m_held.constEnd(); ++it)
+			{
+				const quint16 a = (it.key() - m_next) & SeqNumMask;
+				if (a < nearestAhead)
+				{
+					nearestAhead = a;
+					nearest = it.key();
+				}
+			}
+
+			m_next = nearest;
+		}
+
+		const HeldFragment f = m_held.take(m_next);
+		const QByteArray frame = acceptInOrder(f.seqNum, f.timestamp, f.data);
+		if (!frame.isEmpty())
+			frames.append(frame);
+		m_next = (m_next + 1) & SeqNumMask;
+
+		// Whatever is still held waits for a later gap, which starts now.
+		if (!m_held.isEmpty() && !m_held.contains(m_next))
+			m_gapTimer.start();
+	}
+}
+
+QByteArray VideoFrameAssembler::acceptInOrder(quint16 seq_num, quint32 timestamp, const QByteArray &data)
 {
 	const quint16 counter = seq_num & SeqNumMask;
 	const bool isLast = (seq_num & LastFragmentFlag) != 0;
 	bool contiguous = true;
 
-	// Over a mediac2c connection fragments can be lost, so a fragment is only
-	// accepted if it directly follows the previous one. When it does not,
-	// what is in the buffer is incomplete and everything up to the end of the
-	// current frame has to be skipped: a fragment may only begin a frame if
-	// the one before it ended a frame. Without that rule, losing a frame's
-	// first fragment would make its second fragment look like the beginning
-	// of a frame and hand the decoder a truncated one.
+	// Fragments come here in order, so a jump in the counter is fragments the
+	// reorder stage gave up on as lost. What is in the buffer is then
+	// incomplete and everything up to the end of the current frame has to be
+	// skipped: a fragment may only begin a frame if the one before it ended a
+	// frame. Without that rule, losing a frame's first fragment would make its
+	// second fragment look like the beginning of a frame and hand the decoder
+	// a truncated one.
 	if (m_haveLastSeq)
-		contiguous = (counter == ((m_lastSeq + 1) & SeqNumMask));
+	{
+		const quint16 expected = (m_lastSeq + 1) & SeqNumMask;
+		contiguous = (counter == expected);
+
+		if (!contiguous)
+			qDebug() << QString("Video packet loss: expected seq %1, got %2 - %3 packet(s) missing%4")
+			            .arg(expected).arg(counter).arg((counter - expected) & SeqNumMask)
+			            .arg(m_inProgress ? QStringLiteral(", dropping the frame in progress") : QString());
+	}
 
 	m_lastSeq = counter;
 	m_haveLastSeq = true;
@@ -1084,8 +1193,7 @@ VideoDevice::VideoDevice(QObject *parent)
 	  m_acceleration(0), m_useVaapiRender(false), m_reconfigure(0),
 	  m_pendingWidth(0), m_pendingHeight(0), m_pendingAcceleration(0),
 	  m_pendingUseVaapiRender(false),
-	  m_maxFragmentSize(kMaxFragmentSize), m_displaySize(0), m_capturePaused(0),
-	  m_decoderStarted(0)
+	  m_maxFragmentSize(kMaxFragmentSize), m_displaySize(0), m_capturePaused(0)
 {
 }
 
@@ -1236,9 +1344,6 @@ void VideoDevice::setPlaybackParams(const QString &codec, int width, int height,
 	// place, so asking for GPU rendering turns on VAAPI decoding regardless.
 	m_acceleration = acceleration | (useVaapiRender ? VideoAccelerationVaapi : 0);
 	m_useVaapiRender = useVaapiRender;
-	// A fresh decode session, so the startup queue depth applies again until
-	// this one's loop is consuming - see enqueueFrame().
-	m_decoderStarted.storeRelaxed(0);
 }
 
 void VideoDevice::openSession(QByteArray caller_id, QByteArray callee_id)
@@ -1271,11 +1376,13 @@ void VideoDevice::enqueueFrame(QByteArray encodedFrame)
 {
 	QMutexLocker locker(&m_queueMutex);
 
-	// Deeper while the decoder is still starting up - see kStartupQueueDepth.
-	const int depth = m_decoderStarted.loadRelaxed() ? kMaxQueueDepth : kStartupQueueDepth;
-
-	while (m_frameQueue.size() >= depth)
-		m_frameQueue.dequeue();
+	// Reached only when the decoder cannot keep up at all - see kMaxQueueDepth.
+	while (m_frameQueue.size() >= kMaxQueueDepth)
+	{
+		const QByteArray dropped = m_frameQueue.dequeue();
+		qDebug() << QString("Video decoder queue full (%1 frames): dropped a %2 byte frame")
+		            .arg(kMaxQueueDepth).arg(dropped.size());
+	}
 
 	m_frameQueue.enqueue(encodedFrame);
 	m_queueCond.wakeAll();
@@ -3979,12 +4086,6 @@ void VideoDevice::decode()
 				continue;
 
 			frameData = m_frameQueue.dequeue();
-
-			// The codec is open and the loop is consuming, so the backlog held
-			// for startup is no longer wanted: from here on the newest frame
-			// wins. Set under the queue mutex so enqueueFrame() cannot read it
-			// while this frame is being taken.
-			m_decoderStarted.storeRelaxed(1);
 		}
 
 		AVPacket *in_pkt = av_packet_alloc();
@@ -4031,6 +4132,23 @@ void VideoDevice::decode()
 				                       ? QString("GPU decoding (%1)").arg(QLatin1String(hwDecoderName))
 				                       : QStringLiteral("CPU decoding"));
 				reportedAcceleration = true;
+			}
+
+			// Behind, with newer frames already waiting: this picture was
+			// decoded because later ones refer to it, but showing it would
+			// only add latency. Converting and drawing it is skipped, which is
+			// also most of what a frame costs, so this is how the loop catches
+			// up after a burst.
+			bool stale;
+			{
+				QMutexLocker locker(&m_queueMutex);
+				stale = !m_frameQueue.isEmpty();
+			}
+
+			if (stale)
+			{
+				av_frame_unref(dec_frame);
+				continue;
 			}
 
 			// The frame the rest of this iteration works from. A GPU frame

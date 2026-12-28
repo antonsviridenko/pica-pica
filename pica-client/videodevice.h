@@ -31,6 +31,8 @@
 #include <QSize>
 #include <QAtomicInt>
 #include <QList>
+#include <QHash>
+#include <QElapsedTimer>
 
 // Reassembles the fragments of one encoded video frame, as carried by 0x77
 // protocol messages - see the fragmentation description in
@@ -46,15 +48,48 @@ public:
 
 	VideoFrameAssembler();
 
-	// Adds one received fragment. Returns the complete encoded frame once
-	// the fragment carrying the last fragment marker has been added, and an
-	// empty QByteArray while the frame is still incomplete or while waiting
-	// to resynchronize after a loss.
-	QByteArray addFragment(quint16 seq_num, quint32 timestamp, const QByteArray &data);
+	// Adds one received fragment. Returns the encoded frames it completed, in
+	// order: none while a frame is still incomplete, while waiting to
+	// resynchronize after a loss, or while the fragment is held back for
+	// reordering, and possibly several when it fills the gap that was
+	// holding later fragments back.
+	QList<QByteArray> addFragment(quint16 seq_num, quint32 timestamp, const QByteArray &data);
 
 	void reset();
 
 private:
+	// A mediac2c connection is UDP, and a mobile uplink in particular often
+	// swaps neighbouring packets. A fragment that arrives ahead of the one
+	// expected is held back until the gap fills, and the gap counts as lost
+	// once fragments this far past it have arrived, or once the first fragment
+	// held for it has waited this long. Only the arrival of a fragment checks
+	// the wait. Without new fragments there is nothing to show anyway.
+	static const int kReorderWindow = 16;
+	static const int kReorderWaitMs = 50;
+
+	struct HeldFragment
+	{
+		quint16 seqNum;
+		quint32 timestamp;
+		QByteArray data;
+	};
+
+	// Takes fragments in counter order, with gaps only where fragments were
+	// given up on as lost.
+	QByteArray acceptInOrder(quint16 seq_num, quint32 timestamp, const QByteArray &data);
+	// Passes held fragments to acceptInOrder() for as long as they continue
+	// from m_next, giving up on gaps that have waited long enough.
+	void drainHeld(QList<QByteArray> &frames);
+	bool gapExpired() const;
+
+	// Fragments that arrived ahead of m_next, keyed by counter.
+	QHash<quint16, HeldFragment> m_held;
+	// Counter of the fragment the reorder stage expects next.
+	quint16 m_next;
+	bool m_haveNext;
+	// Running since the oldest gap started holding fragments back.
+	QElapsedTimer m_gapTimer;
+
 	QByteArray m_buffer;
 	quint32 m_timestamp;
 	bool m_inProgress;
@@ -579,25 +614,19 @@ private:
 	QWaitCondition m_queueCond;
 	QQueue<QByteArray> m_frameQueue;
 
-	// Steady state: the newest frame wins, because for live video showing the
-	// current picture matters more than showing every picture.
-	static const int kMaxQueueDepth = 2;
-
-	// Until the decode loop has taken its first frame it is not behind - it is
-	// still opening the codec, which happens only after the peer's 0x75 has
-	// been processed, by which time its packets are already arriving. Applying
-	// the rule above during that window drops the stream's first keyframe and
-	// then the frames that follow it, which costs every picture until the next
-	// keyframe: with a camera's own stream forwarded untouched that can be ten
-	// seconds away. So a bounded backlog is held instead - a couple of seconds
-	// at a typical call frame rate - and the queue reverts to the depth above
-	// as soon as the decoder is actually consuming.
-	static const int kStartupQueueDepth = 30;
-
-	// Whether the decode loop has taken a frame yet; see enqueueFrame(). Read
-	// and written from both the decoding thread and whichever thread delivers
-	// packets, hence atomic.
-	QAtomicInt m_decoderStarted;
+	// Encoded frames are not dropped to keep up. Every one but a keyframe
+	// refers to the ones before it, so dropping one from the queue corrupts
+	// every picture after it, up to the next keyframe. On a mobile network
+	// frames arrive in bursts after a stall, so a shallow queue keeps
+	// overflowing whatever the bitrate is. The decoder catches up instead by
+	// decoding the whole backlog and only skipping the display of frames
+	// that are already stale (see Play()).
+	//
+	// The bound is for a decoder that cannot keep up at all, and for the
+	// startup window: the codec opens only after the peer's 0x75 has been
+	// processed, and by then its packets are already arriving. It holds a
+	// couple of seconds at a typical call frame rate.
+	static const int kMaxQueueDepth = 60;
 
 	// What setDisplaySize() was last given, unpacked; an empty size if it has
 	// not been called. Read by the decode loop, once per frame.
