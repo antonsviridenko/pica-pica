@@ -567,6 +567,19 @@ static QString extract_android_resources()
 
 int main(int argc, char *argv[])
 {
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID) && QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
+	// Qt 5's Wayland plugin does not draw a window holding a QOpenGLWidget -
+	// the GPU video renderer, created with every call window - once it goes
+	// full screen: a visible one leaves the window white, a hidden one
+	// transparent. Through XWayland it works, so a Wayland session runs this
+	// on X11 when an X server is there to be had. Qt 6 composes such windows
+	// differently. QT_QPA_PLATFORM set by the user is left as it is.
+	if (!qEnvironmentVariableIsSet("QT_QPA_PLATFORM") &&
+	    !qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY") &&
+	    !qEnvironmentVariableIsEmpty("DISPLAY"))
+		qputenv("QT_QPA_PLATFORM", "xcb");
+#endif
+
 #ifdef HAVE_VAAPI
 	// Before Qt opens its X connection, which is the only time Xlib will
 	// listen - see the comment on the function itself.
