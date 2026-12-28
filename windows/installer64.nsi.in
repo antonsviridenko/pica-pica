@@ -1,9 +1,19 @@
+; Packages the Qt 5 build, or with makensis -DPICA_QT6 the Qt 6 one
+
 !include MUI2.nsh
+!ifdef PICA_QT6
+!include LogicLib.nsh
+!include WinVer.nsh
+!endif
 
 !define VERSION "@VERSION@"
 
 Name "Pica Pica Messenger"
+!ifdef PICA_QT6
+OutFile "PicaPicaMessengerInstaller_${VERSION}_64bit_Qt6.exe"
+!else
 OutFile "PicaPicaMessengerInstaller_${VERSION}_64bit.exe"
+!endif
 InstallDir "$PROGRAMFILES64\Pica Pica Messenger"
 InstallDirRegKey HKLM "Software\Pica Pica Messenger" ""
 RequestExecutionLevel admin
@@ -24,9 +34,29 @@ SetCompressor /FINAL /SOLID lzma
 
 !insertmacro MUI_LANGUAGE "English"
 
+!ifdef PICA_QT6
+; Qt 6.12 needs Windows 10 version 1809, which is build 17763
+Function .onInit
+  ${IfNot} ${AtLeastBuild} 17763
+    MessageBox MB_OK|MB_ICONSTOP "This version of Pica Pica Messenger requires Windows 10 version 1809 or newer. Please use the installer without Qt6 in its name on this computer." /SD IDOK
+    Abort
+  ${EndIf}
+FunctionEnd
+!endif
+
 Section
   SetOutPath "$INSTDIR"
   SetShellVarContext all
+
+  ; The Qt 5 and Qt 6 builds install to the same place, so one may be replacing
+  ; the other. Remove what only the other one has.
+!ifdef PICA_QT6
+  Delete "$INSTDIR\Qt5*.dll"
+  Delete "$INSTDIR\styles\qwindowsvistastyle.dll"
+!else
+  Delete "$INSTDIR\Qt6*.dll"
+  Delete "$INSTDIR\styles\qmodernwindowsstyle.dll"
+!endif
 
 !include dll_list.nsh
 
@@ -45,11 +75,16 @@ Section
   File "platforms/qwindows.dll"
   SetOutPath "$INSTDIR\imageformats"
   File "imageformats/qico.dll"
-  ; The themed look. Qt picks the windowsvista style on Vista and later, and
-  ; that style is a plugin - without it the program falls back to the built-in
-  ; Windows style, which looks like Windows 95.
+  ; The themed look. Qt 5 picks the windowsvista style on Vista and later, Qt 6
+  ; the windows11 one on Windows 11, and those styles are in a plugin - without
+  ; it the program falls back to the built-in Windows style, which looks like
+  ; Windows 95.
   SetOutPath "$INSTDIR\styles"
+!ifdef PICA_QT6
+  File "styles/qmodernwindowsstyle.dll"
+!else
   File "styles/qwindowsvistastyle.dll"
+!endif
   WriteUninstaller "uninstall.exe"
   
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Pica Pica Messenger" "DisplayName" "Pica Pica Messenger"

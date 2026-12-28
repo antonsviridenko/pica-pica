@@ -1,0 +1,52 @@
+diff --git a/src/qt/qt6/qt6-qtbase.mk b/src/qt/qt6/qt6-qtbase.mk
+index d2226eaf..d7e1ebd4 100644
+--- a/src/qt/qt6/qt6-qtbase.mk
++++ b/src/qt/qt6/qt6-qtbase.mk
+@@ -11,8 +11,7 @@ $(PKG)_SUBDIR   := $(PKG_BASENAME)-everywhere-src-$($(PKG)_VERSION)
+ $(PKG)_FILE     := $(PKG_BASENAME)-everywhere-src-$($(PKG)_VERSION).tar.xz
+ $(PKG)_URL      := https://download.qt.io/archive/qt/6.12/$($(PKG)_VERSION)/submodules/$($(PKG)_FILE)
+ $(PKG)_TARGETS  := $(BUILD) $(MXE_TARGETS)
+-$(PKG)_DEPS     := cc dbus freetype harfbuzz jpeg libpng mesa mariadb-connector-c openssl pcre2 postgresql sqlite zlib zstd $(BUILD)~$(PKG) \
+-                   $(if $(findstring shared,$(MXE_TARGETS)), icu4c)
++$(PKG)_DEPS     := cc sqlite zlib $(BUILD)~$(PKG)
+ $(PKG)_DEPS_$(BUILD) :=
+ $(PKG)_OO_DEPS_$(BUILD) := ninja
+ 
+@@ -24,6 +23,14 @@ define $(PKG)_UPDATE
+     tail -1
+ endef
+ 
++# Pica Pica needs QtCore, QtGui, QtWidgets, QtNetwork and QtSql with SQLite.
++# zlib and sqlite come from MXE, since openssl and pica-node use them anyway;
++# freetype, harfbuzz, libpng and pcre2 are the copies bundled with Qt, which
++# keeps glib, cairo and icu4c, dependencies of MXE's harfbuzz, out as well.
++# The program does TLS with OpenSSL directly and never through QtNetwork, and
++# draws nothing with OpenGL on Windows.
++# Features are turned off explicitly rather than left to autodetection, because
++# other packages may have installed the libraries they look for.
+ define $(PKG)_BUILD
+     rm -rf '$(PREFIX)/$(TARGET)/$(MXE_QT6_ID)'
+     # review '$(SOURCE_DIR)/cmake/configure-cmake-mapping.md'
+@@ -39,15 +46,13 @@ define $(PKG)_BUILD
+         -DQT_QMAKE_TARGET_MKSPEC=win32-g++ \
+         -DQT_BUILD_{EXAMPLES,TESTS}=OFF \
+         -DBUILD_WITH_PCH=OFF \
+-        -DFEATURE_{accessibility,dbus,glib,icu,opengl_dynamic,openssl,openssl_linked,pkg_config}=ON \
+-        -DFEATURE_{fontconfig,gtk3,waylandscanner,use_gold_linker_alias}=OFF \
+-        -DFEATURE_icu=$(CMAKE_SHARED_BOOL) \
+-        -DFEATURE_sql_{mysql,odbc,psql,sqlite}=ON \
+-        -DFEATURE_system_{freetype,harfbuzz,pcre2,sqlite,zlib}=ON \
+-        -DOPENSSL_USE_STATIC_LIBS=TRUE \
+-        -DMySQL_INCLUDE_DIR='$(PREFIX)/$(TARGET)/include/mariadb' \
+-        -DMySQL_LIBRARY_DIR='$(PREFIX)/$(TARGET)/lib/mariadb' \
+-        -DMySQL_LIBRARY=$(if $(BUILD_STATIC),"`$(TARGET)-pkg-config --libs libmariadb`",'$(PREFIX)/$(TARGET)/lib/mariadb/libmariadb.a') \
++        -DINPUT_opengl=no \
++        -DFEATURE_{accessibility,pkg_config}=ON \
++        -DFEATURE_{brotli,dbus,fontconfig,glib,gtk3,icu,jpeg,openssl,openssl_linked,vulkan,waylandscanner,use_gold_linker_alias,zstd}=OFF \
++        -DFEATURE_sql_sqlite=ON \
++        -DFEATURE_sql_{db2,ibase,mimer,mysql,oci,odbc,psql}=OFF \
++        -DFEATURE_system_{sqlite,zlib}=ON \
++        -DFEATURE_system_{doubleconversion,freetype,harfbuzz,libb2,pcre2,png}=OFF \
+         $(PKG_CMAKE_OPTS)
+ 
+     cmake --build '$(BUILD_DIR)' -j '$(JOBS)'

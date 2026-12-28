@@ -9,6 +9,10 @@
 # The MXE tree (clone, patches, libraries) is set up only once and reused on
 # every subsequent run, because building the MXE libraries takes hours.
 # Pica Pica itself and the installers are always rebuilt from scratch.
+#
+# One run makes three installers: Qt 5 ones for 32 and 64 bit Windows, and a
+# Qt 6 one for 64 bit Windows 10 version 1809 or newer, the oldest Qt 6.12 runs
+# on. Qt 6 is not built for 32 bit, which upstream does not support.
 
 # Environment variables understood by this script:
 #   MXE_COMMIT                  build against another MXE commit than the pinned one
@@ -27,7 +31,10 @@ MXE_REPO_URL='https://github.com/mxe/mxe.git'
 MXE_COMMIT=${MXE_COMMIT:-e1eebe11b5a6abeef2442386b06ab2376711ed60}
 MXE_TARGETS='i686-w64-mingw32.shared x86_64-w64-mingw32.shared'
 MXE_PACKAGES='cc qtbase ffmpeg openssl miniupnpc libevent sqlite webrtc-audio-processing zxing-cpp nsis'
-MXE_PATCHES='mxe_qtbase_strip_excess_deps.patch mxe_ffmpeg_strip_excess_deps.patch'
+# built in addition to the above, for these targets only
+MXE_QT6_TARGETS='x86_64-w64-mingw32.shared'
+MXE_QT6_PACKAGES='qt6-qtbase'
+MXE_PATCHES='mxe_qtbase_strip_excess_deps.patch mxe_qt6-qtbase_strip_excess_deps.patch mxe_ffmpeg_strip_excess_deps.patch'
 
 windows_dir=$(cd "$(dirname "$0")" && pwd)
 mxe_dir=$windows_dir/mxe
@@ -143,13 +150,22 @@ apply the patch again (the affected libraries will be rebuilt by MXE)."
 	done
 }
 
-# MXE packages from $MXE_PACKAGES that are not built yet, as 'package (target)'
+# MXE packages from $MXE_PACKAGES and $MXE_QT6_PACKAGES that are not built yet,
+# as 'package (target)'
 function missing_mxe_packages {
 	local target package
 
 	for target in $MXE_TARGETS
 	do
 		for package in $MXE_PACKAGES
+		do
+			test -f "$mxe_dir/usr/$target/installed/$package" || echo "$package ($target)"
+		done
+	done
+
+	for target in $MXE_QT6_TARGETS
+	do
+		for package in $MXE_QT6_PACKAGES
 		do
 			test -f "$mxe_dir/usr/$target/installed/$package" || echo "$package ($target)"
 		done
@@ -176,6 +192,7 @@ function build_mxe_packages {
 	# TODO: libva for windows, enable vaapi in ffmpeg configuration
 	# make itself does nothing for the packages that are built already
 	make -C "$mxe_dir" MXE_TARGETS="$MXE_TARGETS" $MXE_PACKAGES
+	make -C "$mxe_dir" MXE_TARGETS="$MXE_QT6_TARGETS" $MXE_QT6_PACKAGES
 
 	missing=$(missing_mxe_packages)
 	test -z "$missing" || die "MXE build finished but these packages are still missing:
@@ -215,38 +232,73 @@ function find_makensis {
 	command -v makensis || die "makensis not found: no nsis in $mxe_dir/usr/*/bin, none on the host system"
 }
 
+# directory, inside the MXE tree, an installer is put together in
+# arguments: MXE target, Qt version
+function installer_dir_name {
+	case $2 in
+		qt5) echo "build_installer_$1" ;;
+		*) echo "build_installer_$1_$2" ;;
+	esac
+}
+
 # step 5: build Pica Pica itself and the installer, always from scratch
+# arguments: MXE target, Qt version - qt5 or qt6
 function build_for_arch {
 
 arch=$1
+qt=$2
 
 PREFIX=$PWD/usr/$arch
+installer_dir=$(installer_dir_name $arch $qt)
+
+echo "*** building Pica Pica for $arch with $qt"
+
+configure_args=()
+makensis_args=()
+
+if test $qt = 'qt6'
+then
+	#moc and uic run on the host, and Qt 6 has them in the libexec directory of
+	#MXE's native Qt. Named explicitly, because the directory configure learns
+	#from pkg-config is the one of the Windows Qt, and a moc found in PATH
+	#instead would be of some other Qt version.
+	qt_host_tools=$PWD/usr/$(ext/config.guess)/qt6/libexec
+
+	for tool in moc uic
+	do
+		test -x "$qt_host_tools/$tool" || die "$qt_host_tools/$tool not found, it should have been built by the qt6-qtbase MXE package"
+	done
+
+	configure_args+=("MOC=$qt_host_tools/moc" "UIC=$qt_host_tools/uic")
+	makensis_args+=(-DPICA_QT6)
+fi
 
 test -x ../../configure || die "../../configure not found, run ./autogen.sh in the Pica Pica source tree first"
 
 rm -rf build_pica-pica
 mkdir -p build_pica-pica
 cd build_pica-pica
-#MXE builds qtbase 5, while configure defaults to Qt 6
-../../../configure --host=$arch --prefix=$PREFIX --with-qt=qt5 --enable-d3d12va --enable-qrcode
+#the ${...+...} form is for bash older than 4.4, macOS has one: there an empty
+#array counts as an unset variable, which nounset turns into an error
+../../../configure --host=$arch --prefix=$PREFIX --with-qt=$qt --enable-d3d12va --enable-qrcode ${configure_args[@]+"${configure_args[@]}"}
 make -j$(nproc)
 make install
 make clean
 cd ..
 
 #copy exe & DLLs
-rm -rf build_installer_$arch
-mkdir -p build_installer_$arch
-cp $PREFIX/bin/pica-client.exe build_installer_$arch/
-cp $PREFIX/bin/pica-node.exe build_installer_$arch/
+rm -rf $installer_dir
+mkdir -p $installer_dir
+cp $PREFIX/bin/pica-client.exe $installer_dir/
+cp $PREFIX/bin/pica-node.exe $installer_dir/
 
 #run copydlldeps.sh from destination dir, otherwise it recursively walks all MXE tree and copies excess DLLs
 
-cd build_installer_$arch
+cd $installer_dir
 #the styles directory is what keeps the program from looking like Windows 95:
-#Qt's themed look on Windows lives in the windowsvista style, which is a
-#plugin, and without it QApplication falls back to the built-in Windows style
-../tools/copydlldeps.sh --infile ./pica-client.exe --destdir ./ --recursivesrcdir $PREFIX --copy --enforcedir $PREFIX/qt5/plugins/platforms/ --enforcedir $PREFIX/qt5/plugins/sqldrivers/ --enforcedir $PREFIX/qt5/plugins/imageformats/ --enforcedir $PREFIX/qt5/plugins/styles/  --objdump ../usr/bin/$arch-objdump
+#Qt's themed look on Windows lives in a plugin, qwindowsvistastyle in Qt 5 and
+#qmodernwindowsstyle in Qt 6, and without it QApplication falls back to the built-in Windows style
+../tools/copydlldeps.sh --infile ./pica-client.exe --destdir ./ --recursivesrcdir $PREFIX --copy --enforcedir $PREFIX/$qt/plugins/platforms/ --enforcedir $PREFIX/$qt/plugins/sqldrivers/ --enforcedir $PREFIX/$qt/plugins/imageformats/ --enforcedir $PREFIX/$qt/plugins/styles/  --objdump ../usr/bin/$arch-objdump
 
 ../tools/copydlldeps.sh --infile ./pica-node.exe --destdir ./ --recursivesrcdir $PREFIX --copy  --objdump ../usr/bin/$arch-objdump
 
@@ -256,11 +308,11 @@ cd ..
 #find is used instead of globs because a glob for a plugin directory that
 #copydlldeps.sh did not create would abort the whole script now that it runs
 #with errexit - makensis reports a missing plugin later anyway.
-find build_installer_$arch -type f \( -name '*.dll' -o -name '*.exe' \) -print0 \
+find $installer_dir -type f \( -name '*.dll' -o -name '*.exe' \) -print0 \
 	| xargs -0 -r usr/bin/$arch-strip
 
 #build installer
-cd build_installer_$arch
+cd $installer_dir
 
 for dll in *.dll
 do
@@ -284,11 +336,11 @@ echo "*** building the installer with $makensis_bin"
 if test $arch = 'i686-w64-mingw32.shared'
 then
 	cp ../build_pica-pica/windows/installer32.nsi ./
-	"$makensis_bin" installer32.nsi
+	"$makensis_bin" ${makensis_args[@]+"${makensis_args[@]}"} installer32.nsi
 elif test $arch = 'x86_64-w64-mingw32.shared'
 then
 	cp ../build_pica-pica/windows/installer64.nsi ./
-	"$makensis_bin" installer64.nsi
+	"$makensis_bin" ${makensis_args[@]+"${makensis_args[@]}"} installer64.nsi
 else
 	die "unsupported architecture $arch"
 fi
@@ -315,11 +367,20 @@ done
 
 for arch in $MXE_TARGETS
 do
-	build_for_arch $arch
+	build_for_arch $arch qt5
+done
+
+for arch in $MXE_QT6_TARGETS
+do
+	build_for_arch $arch qt6
 done
 
 echo "*** done, installers are in:"
 for arch in $MXE_TARGETS
 do
-	echo "      $mxe_dir/build_installer_$arch"
+	echo "      $mxe_dir/$(installer_dir_name $arch qt5)"
+done
+for arch in $MXE_QT6_TARGETS
+do
+	echo "      $mxe_dir/$(installer_dir_name $arch qt6)"
 done
