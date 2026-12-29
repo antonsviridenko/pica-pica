@@ -2181,7 +2181,7 @@ int PICA_open_acc(const char *cert_file,
 	}
 	else
 	{
-		ret_err = PICA_ERRINVARG;
+		ret_err = PICA_ERRNODHPARAMFILE;
 		goto error_ret_3;
 	}
 

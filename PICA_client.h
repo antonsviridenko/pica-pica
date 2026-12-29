@@ -123,6 +123,8 @@ typedef u_short in_port_t;
 #define PICA_ERRCALLINPROGRESS -25
 #define PICA_ERRCALLNOTINPROGRESS -26
 
+#define PICA_ERRNODHPARAMFILE -27
+
 //#define PICA_CHNMSGBUFLEN 104
 
 #define PICA_CHANREADBUFSIZE 65536
@@ -686,6 +688,10 @@ int PICA_listener_set_addrlist(struct PICA_listener *l, const char *const *addrs
  */
 int PICA_listener_set_upnp_addr(struct PICA_listener *l, const char *addr, int port);
 
+/**
+ * \retval PICA_ERRNODHPARAMFILE dh_param_file does not exist or cannot be
+ * opened
+ */
 int PICA_open_acc(const char *cert_file,
                   const char *pkey_file,
                   const char *dh_param_file,

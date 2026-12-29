@@ -567,6 +567,10 @@ bool SkyNet::open_account()
 
 	qDebug() << "PICA_open_acc() returned " << ret;
 
+	if (ret == PICA_ERRNODHPARAMFILE)
+		emit StatusMsg(tr("Unable to open the Diffie-Hellman parameters file \"%1\". Please check that Pica Pica Messenger is installed correctly.")
+		               .arg(DHParam::GetDHParamFilename()), true);
+
 	if (ret != PICA_OK)
 		return false;
 
