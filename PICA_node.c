@@ -2013,6 +2013,12 @@ int PICA_node_init()
 		PICA_fatal("failed to restrict the TLS version range to 1.2");
 #endif
 
+#if OPENSSL_VERSION_NUMBER >= 0x10101000L
+	if (!SSL_CTX_set1_groups_list(ctx, PICA_TLS_GROUPS) ||
+	    !SSL_CTX_set1_groups_list(anon_ctx, PICA_TLS_GROUPS))
+		PICA_fatal("failed to set TLS groups " PICA_TLS_GROUPS);
+#endif
+
 	ret = SSL_CTX_set_cipher_list(ctx, PICA_TLS_CIPHERLIST);
 
 	if (!ret)

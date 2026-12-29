@@ -54,4 +54,14 @@
 #define PICA_TLS_MINVERSION TLS1_2_VERSION
 #define PICA_TLS_MAXVERSION TLS1_2_VERSION
 
+/* Keeps OpenSSL 4.1 and later from negotiating a DH group (RFC 7919). When both
+ * ends offer such groups, one of them is used instead of the parameters given
+ * to SSL_CTX_set_tmp_dh(), and the default ones are smaller than
+ * PICA_DH_MINKEYSIZE.
+ * The list cannot be empty, so it names a group that no PICA_TLS_CIPHERLIST
+ * suite can use: X25519 itself is never negotiated. With no DH group in the
+ * list the client offers none, and the server uses its own parameters.
+ */
+#define PICA_TLS_GROUPS "X25519"
+
 #endif

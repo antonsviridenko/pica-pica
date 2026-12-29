@@ -177,6 +177,31 @@ static void media_listener_rearm(struct PICA_media_listener *ml)
 	}
 }
 
+#if OPENSSL_VERSION_NUMBER >= 0x10101000L
+/* Hides socket errors, such as an ICMP message caused by an earlier datagram,
+ * from OpenSSL: since 4.1 any of them makes the SSL object unusable for good.
+ * A datagram the system refuses to send is a lost one, and a failed read means
+ * there is nothing to read yet.
+ */
+static long media_bio_callback(BIO *bio, int oper, const char *argp, size_t len,
+                               int argi, long argl, int ret, size_t *processed)
+{
+	if (ret > 0 || BIO_should_retry(bio))
+		return ret;
+
+	if (oper == (BIO_CB_WRITE | BIO_CB_RETURN))
+	{
+		*processed = len;
+		return 1;
+	}
+
+	if (oper == (BIO_CB_READ | BIO_CB_RETURN))
+		BIO_set_retry_read(bio);
+
+	return ret;
+}
+#endif
+
 static int media_ssl_new(struct PICA_media_channel *m)
 {
 	BIO *bio;
@@ -200,6 +225,10 @@ static int media_ssl_new(struct PICA_media_channel *m)
 	 * peer address to hand to sendto().
 	 */
 	BIO_ctrl(bio, BIO_CTRL_DGRAM_SET_CONNECTED, 0, (char*)&m->peer_addr);
+
+#if OPENSSL_VERSION_NUMBER >= 0x10101000L
+	BIO_set_callback_ex(bio, media_bio_callback);
+#endif
 
 	SSL_set_bio(m->ssl, bio, bio);
 
@@ -1046,8 +1075,7 @@ int PICA_media_send(struct PICA_c2c *c2c, const unsigned char *buf, unsigned int
 	 * ICMP message caused by an earlier datagram - either way the packet is
 	 * dropped rather than queued. Delaying live media is worse than losing
 	 * a frame of it, and the receiving side is built to cope with losses
-	 * anyway. DTLS drops a record that could not be written and carries on
-	 * with the next one, so none of this ends the connection.
+	 * anyway. None of this ends the connection, see media_bio_callback().
 	 */
 	ERR_clear_error();
 

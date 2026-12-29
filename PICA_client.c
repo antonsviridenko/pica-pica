@@ -2131,16 +2131,41 @@ int PICA_open_acc(const char *cert_file,
 	}
 #endif
 
+#if OPENSSL_VERSION_NUMBER >= 0x10101000L
+	if (!SSL_CTX_set1_groups_list(a->ctx, PICA_TLS_GROUPS) ||
+	    !SSL_CTX_set1_groups_list(a->anon_ctx, PICA_TLS_GROUPS))
+	{
+		ret_err = PICA_ERRSSL;
+		goto error_ret_3;
+	}
+#endif
+
 	/* mediac2c connections, see PICA_media.h. Not fatal if it cannot be
 	 * created - calls then keep their media on the c2c connection.
 	 */
 #if OPENSSL_VERSION_NUMBER >= 0x10100000L
 	a->dtls_ctx = SSL_CTX_new(DTLS_method());
 
-	if (a->dtls_ctx)
-		SSL_CTX_set_min_proto_version(a->dtls_ctx, DTLS1_2_VERSION);
+	/* The ceiling is needed as well: DTLS 1.3 ignores PICA_TLS_CIPHERLIST
+	 * and the DH parameters.
+	 */
+	if (a->dtls_ctx &&
+	    (!SSL_CTX_set_min_proto_version(a->dtls_ctx, DTLS1_2_VERSION) ||
+	     !SSL_CTX_set_max_proto_version(a->dtls_ctx, DTLS1_2_VERSION)))
+	{
+		SSL_CTX_free(a->dtls_ctx);
+		a->dtls_ctx = NULL;
+	}
 #else
 	a->dtls_ctx = SSL_CTX_new(DTLSv1_2_method());
+#endif
+
+#if OPENSSL_VERSION_NUMBER >= 0x10101000L
+	if (a->dtls_ctx && !SSL_CTX_set1_groups_list(a->dtls_ctx, PICA_TLS_GROUPS))
+	{
+		SSL_CTX_free(a->dtls_ctx);
+		a->dtls_ctx = NULL;
+	}
 #endif
 
 	/* Available since openssl 1.1.0
