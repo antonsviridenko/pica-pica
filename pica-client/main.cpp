@@ -38,6 +38,7 @@
 #include "settings.h"
 #include "dialogs/settingsdialog.h"
 #include "audiodevice.h"
+#include "sound.h"
 
 #ifdef Q_OS_ANDROID
 #include <QStandardPaths>
@@ -740,6 +741,8 @@ int main(int argc, char *argv[])
 	// signals) runs concurrently on this thread.
 	networkThread.quit();
 	networkThread.wait();
+
+	Sound::shutdown();
 
 	return ret;
 }

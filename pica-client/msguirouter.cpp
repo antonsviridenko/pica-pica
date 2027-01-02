@@ -95,7 +95,7 @@ void MsgUIRouter::create_chatwindow(QByteArray peer_id)
 
 void MsgUIRouter::msg_from_peer(QByteArray from, QString msg)
 {
-	Sound::play(snd_newmessage);
+	Sound::playNotification();
 
 	if ( ! chatwindows.contains(from))
 	{

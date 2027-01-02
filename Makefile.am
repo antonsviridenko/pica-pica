@@ -280,6 +280,7 @@ moc_dhparam.cpp \
 moc_filetransfercontroller.cpp \
 moc_nodesdialog.cpp \
 moc_toneplayer.cpp \
+moc_sound.cpp \
 moc_audiodevice.cpp \
 moc_videodevice.cpp \
 ui_mainwindow.h

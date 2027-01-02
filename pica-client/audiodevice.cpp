@@ -1007,7 +1007,16 @@ void AudioDevice::playFFmpeg(const QString &driver)
 		}
 	}
 
-	if ((ret = avformat_write_header(oc, nullptr)) < 0)
+	// FFmpeg's PulseAudio output takes the name given above for the title of the
+	// stream, the device is an option. Left out, it is the server's default one.
+	AVDictionary *opts = nullptr;
+	if (driver == QLatin1String("pulse") && !m_deviceName.isEmpty() && m_deviceName != QLatin1String("default"))
+		av_dict_set(&opts, "device", deviceUtf8.constData(), 0);
+
+	ret = avformat_write_header(oc, &opts);
+	av_dict_free(&opts);
+
+	if (ret < 0)
 	{
 		QString msg = QString("Error writing playback header: %1").arg(ff_errstr(ret));
 		qWarning() << msg;

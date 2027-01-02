@@ -36,7 +36,6 @@ DEPEND=">=dev-libs/openssl-1.0.2r
 		dev-qt/qtbase:6[gui,network,sql,sqlite,widgets]
 		virtual/pkgconfig
 		x11-misc/xdg-utils
-		media-sound/alsa-utils
 
 		media-libs/alsa-lib
 

@@ -19,6 +19,8 @@
 #include "../nativeaudio.h"
 
 #include <QDebug>
+#include <QElapsedTimer>
+#include <QThread>
 #include <QVector>
 #include <cmath>
 
@@ -32,6 +34,7 @@ extern "C" {
 #include <libavutil/samplefmt.h>
 #include <libavutil/frame.h>
 #include <libavutil/mem.h>
+#include <libavutil/dict.h>
 #include <libavutil/error.h>
 }
 
@@ -44,6 +47,11 @@ extern "C" {
 #else
 #  define TP_HAVE_CH_LAYOUT 0
 #endif
+
+// PulseAudio output, see playFFmpeg(): how much sound the server is asked to
+// buffer, and the silence written after the tones to push them out of there.
+static const int kPulseBufferMs = 200;
+static const int kPulseTailMs = 2 * kPulseBufferMs;
 
 TonePlayer::TonePlayer(QObject *parent)
     : QObject(parent),
@@ -355,7 +363,36 @@ void TonePlayer::playFFmpeg(const QString &driver)
         }
     }
 
-    if ((ret = avformat_write_header(oc, nullptr)) < 0) {
+    const bool pulse = (driver == QLatin1String("pulse"));
+    AVDictionary *opts = nullptr;
+    QVector<Tone> sequence = m_sequence;
+
+    if (pulse) {
+        // FFmpeg takes the output's name for the title of the stream here, the
+        // device is an option. Left out, it is the server's default one.
+        if (!m_deviceName.isEmpty() && m_deviceName != QLatin1String("default"))
+            av_dict_set(&opts, "device", device, 0);
+        av_dict_set_int(&opts, "buffer_duration", kPulseBufferMs, 0);
+
+        // Closing the stream throws away what the server has not played yet,
+        // and a sound shorter than the buffer is not even started. Silence
+        // after the last tone, in place of the end marker, makes up for both.
+        for (int i = 0; i < sequence.size(); ++i) {
+            if (sequence[i].frequency == 0.0 && sequence[i].duration_ms == 0) {
+                sequence.resize(i);
+                break;
+            }
+        }
+        sequence << Tone(0.0, kPulseTailMs);
+    }
+
+    QElapsedTimer clock;
+    clock.start();
+
+    ret = avformat_write_header(oc, &opts);
+    av_dict_free(&opts);
+
+    if (ret < 0) {
         QString msg = QString("Error writing header: %1").arg(ff_errstr(ret));
         qWarning() << msg;
         emit errorOccured(msg);
@@ -420,10 +457,10 @@ void TonePlayer::playFFmpeg(const QString &driver)
 #endif
     if (chs <= 0) chs = 1;
 
-    for (int idx = 0; idx < m_sequence.size(); ++idx) {
+    for (int idx = 0; idx < sequence.size(); ++idx) {
         if (m_abort.loadRelaxed()) break;
 
-        const Tone &t = m_sequence[idx];
+        const Tone &t = sequence.at(idx);
         if (t.frequency == 0.0 && t.duration_ms == 0) {
             break;
         }
@@ -517,6 +554,11 @@ void TonePlayer::playFFmpeg(const QString &driver)
         av_interleaved_write_frame(oc, pkt);
         av_packet_free(&pkt);
     }
+
+    // A server may buffer more than it was asked to, so the silence is given
+    // the time to get through as well.
+    while (pulse && !m_abort.loadRelaxed() && clock.elapsed() < pts * 1000 / m_sampleRate)
+        QThread::msleep(10);
 
     av_write_trailer(oc);
 

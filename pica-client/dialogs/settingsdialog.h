@@ -36,6 +36,7 @@
 #include "../videodevice.h"
 #include "../videoscaler.h"
 #include "../toneplayer/toneplayer.h"
+#include "../sound.h"
 #ifdef HAVE_VAAPI
 #include "../vaapi.h"
 #endif
@@ -277,6 +278,21 @@ private:
 	QThread ringTestPlayerThread;
 	bool ringTestRunning;
 
+	// The device the new message sound is played through, and its test: plays
+	// the sound the Sounds tab has selected, the way an incoming message does.
+	QComboBox *audioNotificationDev;
+	QPushButton *btNotificationTest;
+	QLabel *notificationTestStatus;
+	Sound *notificationTestPlayer;
+	QThread notificationTestPlayerThread;
+	bool notificationTestRunning;
+
+	// Sounds tab: which sound that is.
+	QRadioButton *rbNotificationSoundDefault;
+	QRadioButton *rbNotificationSoundCustom;
+	QLineEdit *notificationSoundFile;
+	QPushButton *btNotificationSoundBrowse;
+
 	// Local video pipeline test: frames from the selected camera are
 	// encoded, split into protocol sized fragments, reassembled and decoded
 	// again, then shown in videoPreview - the same path a call takes, minus
@@ -432,16 +448,22 @@ private slots:
 	void hardwareProbeTick();
 	void hardwareEncoderProbed(QString encoder, bool works);
 	void hardwareEncodersProbed();
-	// Device names are driver specific, so all three lists have to be filled
+	// Device names are driver specific, so all four lists have to be filled
 	// again when the driver changes. Only ever connected on Linux.
 	void audioDriverChanged(int index);
 	void fillAudioCaptureDevices();
 	void fillAudioPlaybackDevices();
 	void fillAudioRingDevices();
+	void fillAudioNotificationDevices();
 
 	void toggleRingTest();
 	void ringTestFinished();
 	void ringTestError(QString message);
+
+	void toggleNotificationTest();
+	void notificationTestFinished();
+	void notificationTestError(QString message);
+	void browseNotificationSound();
 
 	void toggleAudioTest();
 	void audioTestPacket(QByteArray data);

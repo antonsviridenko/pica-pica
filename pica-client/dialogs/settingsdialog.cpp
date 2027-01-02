@@ -26,6 +26,7 @@
 #include "../../PICA_proto.h"
 
 #include <QGroupBox>
+#include <QFileDialog>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QGridLayout>
@@ -152,6 +153,7 @@ SettingsDialog::SettingsDialog(QWidget *parent) :
 	QVBoxLayout *directc2cLayout = new QVBoxLayout();
 	QVBoxLayout *multiloginlayout = new QVBoxLayout();
 	QVBoxLayout *audiodevlayout = new QVBoxLayout();
+	QVBoxLayout *soundsLayout = new QVBoxLayout();
 	QVBoxLayout *videodevLayout = new QVBoxLayout();
 	QVBoxLayout *callLayout = new QVBoxLayout();
 
@@ -324,6 +326,7 @@ SettingsDialog::SettingsDialog(QWidget *parent) :
 	QLabel *lbAudioCaptureDev = new QLabel(tr("Microphone device 🎙️"));
 	QLabel *lbAudioPlaybackDev = new QLabel(tr("Playback device 🎧"));
 	QLabel *lbAudioRingDev = new QLabel(tr("Ring device 🔔☎️"));
+	QLabel *lbAudioNotificationDev = new QLabel(tr("Message sound device 🔔💬"));
 
 	audioCaptureDev = new QComboBox(this);
 	audioCaptureDev->setMinimumHeight(audioCaptureDev->height() * 2);
@@ -336,6 +339,10 @@ SettingsDialog::SettingsDialog(QWidget *parent) :
 	audioRingDev = new QComboBox(this);
 	audioRingDev->setMinimumHeight(audioRingDev->height() * 2);
 	fillAudioRingDevices();
+
+	audioNotificationDev = new QComboBox(this);
+	audioNotificationDev->setMinimumHeight(audioNotificationDev->height() * 2);
+	fillAudioNotificationDevices();
 
 	btAudioTest = new QPushButton(tr("Test 🎙️"), this);
 	connect(btAudioTest, SIGNAL(clicked()), this, SLOT(toggleAudioTest()));
@@ -388,6 +395,13 @@ SettingsDialog::SettingsDialog(QWidget *parent) :
 	// the screen, or be cut off where the screen decides the width
 	ringTestStatus->setWordWrap(true);
 
+	btNotificationTest = new QPushButton(tr("Test message sound 💬"), this);
+	connect(btNotificationTest, SIGNAL(clicked()), this, SLOT(toggleNotificationTest()));
+
+	notificationTestStatus = new QLabel(this);
+	notificationTestStatus->setAlignment(Qt::AlignCenter);
+	notificationTestStatus->setWordWrap(true);
+
 	// The microphone test covers the capture and playback devices, so it sits
 	// with them, above the unrelated ring device below.
 #if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
@@ -405,6 +419,10 @@ SettingsDialog::SettingsDialog(QWidget *parent) :
 	audiodevlayout->addWidget(audioRingDev);
 	audiodevlayout->addWidget(btRingTest);
 	audiodevlayout->addWidget(ringTestStatus);
+	audiodevlayout->addWidget(lbAudioNotificationDev);
+	audiodevlayout->addWidget(audioNotificationDev);
+	audiodevlayout->addWidget(btNotificationTest);
+	audiodevlayout->addWidget(notificationTestStatus);
 	audiodevlayout->addStretch(1);
 
 	audiodevtab->setLayout(audiodevlayout);
@@ -451,6 +469,49 @@ SettingsDialog::SettingsDialog(QWidget *parent) :
 	connect(ringTestPlayer, SIGNAL(finishedPlaying()), this, SLOT(ringTestFinished()));
 	connect(ringTestPlayer, SIGNAL(errorOccured(QString)), this, SLOT(ringTestError(QString)));
 	ringTestPlayerThread.start();
+
+	notificationTestRunning = false;
+	notificationTestPlayer = new Sound();
+	notificationTestPlayer->moveToThread(&notificationTestPlayerThread);
+	connect(notificationTestPlayer, SIGNAL(finishedPlaying()), this, SLOT(notificationTestFinished()));
+	connect(notificationTestPlayer, SIGNAL(errorOccurred(QString)), this, SLOT(notificationTestError(QString)));
+	notificationTestPlayerThread.start();
+
+// Sounds
+	QGroupBox *gbNotificationSound = new QGroupBox(tr("New message sound"), this);
+	QVBoxLayout *notificationSoundLayout = new QVBoxLayout();
+
+	// Parented to the group box for the same reason as the echo cancellation
+	// buttons above.
+	rbNotificationSoundDefault = new QRadioButton(tr("Default notification sound"), gbNotificationSound);
+	rbNotificationSoundCustom = new QRadioButton(tr("Custom"), gbNotificationSound);
+	rbNotificationSoundDefault->setChecked(true);
+
+	notificationSoundFile = new QLineEdit(gbNotificationSound);
+	notificationSoundFile->setReadOnly(true);
+	notificationSoundFile->setPlaceholderText(tr("No file selected"));
+	notificationSoundFile->setEnabled(false);
+
+	btNotificationSoundBrowse = new QPushButton(tr("Browse..."), gbNotificationSound);
+	btNotificationSoundBrowse->setEnabled(false);
+
+	connect(rbNotificationSoundCustom, SIGNAL(toggled(bool)), notificationSoundFile, SLOT(setEnabled(bool)));
+	connect(rbNotificationSoundCustom, SIGNAL(toggled(bool)), btNotificationSoundBrowse, SLOT(setEnabled(bool)));
+	connect(btNotificationSoundBrowse, SIGNAL(clicked()), this, SLOT(browseNotificationSound()));
+
+	QHBoxLayout *notificationFileLayout = new QHBoxLayout();
+	notificationFileLayout->setContentsMargins(20, 0, 0, 0);
+	notificationFileLayout->addWidget(notificationSoundFile, 1);
+	notificationFileLayout->addWidget(btNotificationSoundBrowse);
+
+	notificationSoundLayout->addWidget(rbNotificationSoundDefault);
+	notificationSoundLayout->addWidget(rbNotificationSoundCustom);
+	notificationSoundLayout->addLayout(notificationFileLayout);
+	gbNotificationSound->setLayout(notificationSoundLayout);
+
+	soundsLayout->addWidget(gbNotificationSound);
+	soundsLayout->addStretch(1);
+	soundstab->setLayout(soundsLayout);
 
 //Video Devices
 	videoDev = new QComboBox(this);
@@ -960,6 +1021,11 @@ SettingsDialog::~SettingsDialog()
 	ringTestPlayerThread.quit();
 	ringTestPlayerThread.wait();
 	delete ringTestPlayer;
+
+	notificationTestPlayerThread.requestInterruption();
+	notificationTestPlayerThread.quit();
+	notificationTestPlayerThread.wait();
+	delete notificationTestPlayer;
 }
 
 void SettingsDialog::toggleRingTest()
@@ -1010,6 +1076,72 @@ void SettingsDialog::ringTestError(QString message)
 	ringTestRunning = false;
 	btRingTest->setText(tr("Test ring 🔔"));
 	ringTestStatus->setText(message);
+}
+
+void SettingsDialog::toggleNotificationTest()
+{
+	if (notificationTestRunning)
+	{
+		// Safe to call directly, like TonePlayer::stop() above.
+		notificationTestPlayer->stop();
+		notificationTestFinished();
+		return;
+	}
+
+	QString dev = audioNotificationDev->itemData(audioNotificationDev->currentIndex()).toString();
+
+	if (dev.isEmpty())
+	{
+		notificationTestStatus->setText(tr("No message sound device selected"));
+		return;
+	}
+
+	QString sndfile = snd_newmessage;
+
+	if (rbNotificationSoundCustom->isChecked())
+	{
+		sndfile = notificationSoundFile->text();
+
+		if (sndfile.isEmpty())
+		{
+			notificationTestStatus->setText(tr("No custom sound file selected in the Sounds tab"));
+			return;
+		}
+	}
+
+	notificationTestRunning = true;
+	btNotificationTest->setText(tr("Stop ⏹"));
+	notificationTestStatus->setText(tr("Playing..."));
+
+	QMetaObject::invokeMethod(notificationTestPlayer, "setDeviceName", Qt::QueuedConnection, Q_ARG(QString, dev));
+	QMetaObject::invokeMethod(notificationTestPlayer, "playFile", Qt::QueuedConnection, Q_ARG(QString, sndfile));
+}
+
+void SettingsDialog::notificationTestFinished()
+{
+	// An error has already ended the test, and its message stays.
+	if (!notificationTestRunning)
+		return;
+
+	notificationTestRunning = false;
+	btNotificationTest->setText(tr("Test message sound 💬"));
+	notificationTestStatus->clear();
+}
+
+void SettingsDialog::notificationTestError(QString message)
+{
+	notificationTestRunning = false;
+	btNotificationTest->setText(tr("Test message sound 💬"));
+	notificationTestStatus->setText(message);
+}
+
+void SettingsDialog::browseNotificationSound()
+{
+	QString filepath = QFileDialog::getOpenFileName(this, tr("Select Notification Sound"),
+	                                                notificationSoundFile->text(), tr("WAV files (*.wav *.WAV)"));
+
+	if (!filepath.isEmpty())
+		notificationSoundFile->setText(filepath);
 }
 
 void SettingsDialog::toggleAudioTest()
@@ -2238,6 +2370,7 @@ void SettingsDialog::audioDriverChanged(int index)
 	fillAudioCaptureDevices();
 	fillAudioPlaybackDevices();
 	fillAudioRingDevices();
+	fillAudioNotificationDevices();
 
 	// ALSA has no echo cancellation of its own and PulseAudio does, so the
 	// platform option comes and goes with this choice.
@@ -2293,6 +2426,12 @@ void SettingsDialog::fillAudioRingDevices()
 {
 	AudioDevice ard;
 	fillDevicesComboBox(audioRingDev, &ard, PLAYBACK);
+}
+
+void SettingsDialog::fillAudioNotificationDevices()
+{
+	AudioDevice anotd;
+	fillDevicesComboBox(audioNotificationDev, &anotd, PLAYBACK);
 }
 
 void SettingsDialog::toggleIncomingConnections(bool checked)
@@ -2815,6 +2954,17 @@ void SettingsDialog::loadSettings()
 	if (audioRingDevItem >= 0)
 		audioRingDev->setCurrentIndex(audioRingDevItem);
 
+	QString audioNotificationDevVal = st.loadValue("audio.notification_device", "default").toString();
+	int audioNotificationDevItem = audioNotificationDev->findData(audioNotificationDevVal);
+	if (audioNotificationDevItem >= 0)
+		audioNotificationDev->setCurrentIndex(audioNotificationDevItem);
+
+	notificationSoundFile->setText(st.loadValue("sounds.notification_file", "").toString());
+	if (st.loadValue("sounds.notification", "default").toString() == QLatin1String("custom"))
+		rbNotificationSoundCustom->setChecked(true);
+	else
+		rbNotificationSoundDefault->setChecked(true);
+
 	// Explicitly, for the same reason as callAudioCodecChanged() above.
 	callQualityChanged();
 }
@@ -2921,6 +3071,24 @@ void SettingsDialog::storeSettings()
 	st.storeValue("audio.capture_device", audioCaptureDev->itemData(audioCaptureDev->currentIndex()).toString());
 	st.storeValue("audio.playback_device", audioPlaybackDev->itemData(audioPlaybackDev->currentIndex()).toString());
 	st.storeValue("audio.ring_device", audioRingDev->itemData(audioRingDev->currentIndex()).toString());
+	st.storeValue("audio.notification_device", audioNotificationDev->itemData(audioNotificationDev->currentIndex()).toString());
+
+	QString soundFile = notificationSoundFile->text();
+#ifdef Q_OS_ANDROID
+	// The access a content:// URI gives may not outlive the app's process, so
+	// what it points to is copied.
+	if (soundFile.startsWith(QLatin1String("content:")))
+	{
+		const QString copy = config_dir + QLatin1String("/notification.wav");
+		QFile::remove(copy);
+		if (QFile::copy(soundFile, copy))
+			soundFile = copy;
+	}
+#endif
+	// Custom with no file chosen is the default sound
+	const bool customSound = rbNotificationSoundCustom->isChecked() && !soundFile.isEmpty();
+	st.storeValue("sounds.notification", customSound ? "custom" : "default");
+	st.storeValue("sounds.notification_file", soundFile);
 
 	if (audioDriver)
 	{
